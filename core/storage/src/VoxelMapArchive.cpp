@@ -55,7 +55,7 @@ SparseVoxelMap VoxelMapArchive::read(std::istream& input, size_t budget) {
   if (has_bounds) config.bounds = MapBounds{d.f64(), d.f64(), d.f64(), d.f64(), d.f64(), d.f64()};
   const auto revision = d.u64(), hits = d.u64(), voxels = d.u64(), blocks = d.u64();
   d.finish();
-  if (blocks > budget / sizeof(VoxelBlock) || hits > revision || voxels > hits)
+  if (blocks > budget / SparseVoxelMap::kResidentBlockBytes || hits > revision || voxels > hits)
     throw std::runtime_error("Snapshot budget/counts invalid");
   SparseVoxelMap map(config);
   size_t charged = 0;
@@ -66,17 +66,26 @@ SparseVoxelMap VoxelMapArchive::read(std::istream& input, size_t budget) {
     const auto block_revision = r.u64(); const auto count = r.u32();
     if (count == 0 || count > kVoxelsPerBlock || block_revision == 0 || block_revision > revision)
       throw std::runtime_error("Invalid snapshot block metadata");
-    if (sizeof(VoxelBlock) > budget - charged) throw std::runtime_error("Snapshot exceeds load budget");
-    charged += sizeof(VoxelBlock);
+    if (SparseVoxelMap::kResidentBlockBytes > budget - charged)
+      throw std::runtime_error("Snapshot exceeds load budget");
+    charged += SparseVoxelMap::kResidentBlockBytes;
     auto [it, inserted] = map.blocks_.try_emplace(key);
     if (!inserted) throw std::runtime_error("Duplicate snapshot block");
     auto& block = it->second;
     for (uint32_t i = 0; i < count; ++i) {
       const auto index = r.u32(); const auto hit_count = r.u64(), samples = r.u64();
       if (index >= kVoxelsPerBlock || hit_count == 0 || samples != std::min(hit_count, capacity) ||
-          samples > r.remaining() / 29 || samples > (budget - charged) / sizeof(MapPoint))
+          samples > r.remaining() / 29)
         throw std::runtime_error("Invalid snapshot voxel or load budget exceeded");
-      auto& voxel = block.voxels[index];
+      if (!block.voxels.has_row(index)) {
+        if (SparseVoxelMap::kVoxelRowBytes > budget - charged)
+          throw std::runtime_error("Snapshot exceeds load budget");
+        charged += SparseVoxelMap::kVoxelRowBytes;
+        ++map.allocated_rows_;
+      }
+      if (samples > (budget - charged) / sizeof(MapPoint))
+        throw std::runtime_error("Snapshot exceeds load budget");
+      auto& voxel = block.voxels.ensure(index);
       if (voxel.hit_count) throw std::runtime_error("Duplicate snapshot voxel");
       voxel.samples.reserve(static_cast<size_t>(samples));
       charged += static_cast<size_t>(samples) * sizeof(MapPoint);

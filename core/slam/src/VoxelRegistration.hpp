@@ -35,6 +35,12 @@ struct RegistrationResult {
   double rmse_m = 0.0;
   double condition_number = 0.0;
   size_t iterations = 0;
+  /// Magnitudes of the last computed Gauss–Newton increment. Available when
+  /// the iteration budget was exhausted, even though pose stays at the seed.
+  double last_translation_step_m = 0.0;
+  double last_rotation_step_rad = 0.0;
+  size_t reference_regions = 0;
+  double effective_correspondences = 0.0;
 };
 
 /// Geometric registration only. Points must already share the end-of-scan
@@ -45,9 +51,22 @@ class VoxelRegistration {
   explicit VoxelRegistration(VoxelRegistrationConfig config = {});
   [[nodiscard]] RegistrationResult align(std::span<const sensors::LidarPoint> points,
                                          const PoseEstimate& initial,
-                                         const SparseVoxelMap& map) const;
+                                         const SparseVoxelMap& map,
+                                         std::span<const uint8_t> eligible = {}) const;
+  /// Retry a discontinuous nearest-neighbor solve with fixed measured plane
+  /// associations in the inner optimization, then validate against fresh map
+  /// associations. It keeps all observability/residual/correction limits.
+  [[nodiscard]] RegistrationResult align_stable(
+      std::span<const sensors::LidarPoint> points, const PoseEstimate& initial,
+      const SparseVoxelMap& map, std::span<const uint8_t> eligible = {}) const;
 
  private:
+  [[nodiscard]] RegistrationResult align_once(std::span<const sensors::LidarPoint> points,
+                                              const PoseEstimate& initial,
+                                              const SparseVoxelMap& map,
+                                              bool adaptive_neighborhoods,
+                                              std::span<const uint8_t> eligible,
+                                              bool fixed_associations = false) const;
   VoxelRegistrationConfig config_;
 };
 

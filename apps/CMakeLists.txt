@@ -46,3 +46,8 @@ if(TARGET atlas_ui_stream)
   )
   target_link_libraries(atlas_ui_demo PRIVATE atlas_ui_stream)
 endif()
+
+# Receives timestamp-associated RGB and measured vertices from the offline replay driver.
+add_executable(atlas_photo_replay photo_replay/atlas_photo_replay.cpp)
+target_include_directories(atlas_photo_replay PRIVATE ${PROJECT_SOURCE_DIR}/core/slam/src)
+target_link_libraries(atlas_photo_replay PRIVATE atlas_core)

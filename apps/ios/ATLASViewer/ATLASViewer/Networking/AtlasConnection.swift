@@ -3,10 +3,13 @@ import Foundation
 import Network
 
 final class AtlasConnection: ObservableObject {
-    @Published private(set) var statusText = "Modo demo"
+    @Published private(set) var statusText = "Sin conexión"
     @Published private(set) var isConnected = false
     @Published private(set) var activeWarning: AtlasSensorWarning?
     @Published private(set) var slamStatus: AtlasSlamStatus?
+    @Published private(set) var cameraSyncStatus: AtlasCameraSyncStatus?
+    @Published private(set) var structuralReferenceStatus: AtlasStructuralReferenceStatus?
+    @Published private(set) var liveLoopStatus: AtlasLiveLoopStatus?
     @Published private(set) var sourceKind: AtlasStreamSourceKind = .unknown
     @Published private(set) var connectedHost: String?
     @Published private(set) var lastHost: String
@@ -18,11 +21,23 @@ final class AtlasConnection: ObservableObject {
     private var browser: NWBrowser?
     private var connection: NWConnection?
     private var receiveBuffer = Data()
+    private(set) var sentCameraFrames = 0 // Successful network writes, read on the main queue.
     private var cameraSendPending = false
     private var hasReceivedStreamMessage = false
     private var hasReceivedSourceHello = false
     private var warningPublicationToken: UUID? // Main queue only.
-    private var geometryTrackingValid = false
+    private var structuralReferencePublicationToken: UUID? // Main queue only.
+    private var structuralReferenceOrdering = AtlasStructuralReferenceOrdering() // Network queue only.
+    private var holdingWallReference: AtlasStructuralReferenceStatus? // Network queue only.
+    private var pendingWallMask: AtlasReferenceWallMask? // Applies only to the immediately following message.
+    private var liveMapRevision: UInt64? // Network queue only, scoped to one TCP session.
+    private var receivedSlamStatus: AtlasSlamStatus? // Network queue only.
+    private var geometryTrackingValid: Bool {
+        receivedSlamStatus?.state == .tracking && receivedSlamStatus?.fatalError == false
+    }
+    private var recoverableTrackingLoss: Bool {
+        receivedSlamStatus?.state == .lost && receivedSlamStatus?.fatalError == false
+    }
     private var streamUsesWorldFrame: Bool?
     private var geometryInvalidationTimestamp: UInt64?
     // Connection intent and all Network state live exclusively on networkQueue.
@@ -41,13 +56,25 @@ final class AtlasConnection: ObservableObject {
     private var connectionDeadline: DispatchWorkItem?
     private var retryGeneration: UInt64 = 0
 
+    func setObservedRgbOnly(_ enabled: Bool) {
+        pointCloud.setObservedRgbOnly(enabled)
+        if enabled {
+            networkQueue.async { [weak self] in self?.clearStructuralReference() }
+        }
+    }
+
     func sendCameraImage(_ data: Data, completion: @escaping () -> Void) {
         networkQueue.async { [weak self] in
             guard let self, !self.cameraSendPending, let connection = self.connection,
                   case .ready = connection.state else { completion(); return }
             self.cameraSendPending = true
-            connection.send(content: data, completion: .contentProcessed { [weak self, weak connection] _ in
-                if self?.connection === connection { self?.cameraSendPending = false }
+            connection.send(content: data, completion: .contentProcessed { [weak self, weak connection] error in
+                if self?.connection === connection {
+                    self?.cameraSendPending = false
+                    if error == nil {
+                        DispatchQueue.main.async { [weak self] in self?.sentCameraFrames += 1 }
+                    }
+                }
                 completion()
             })
         }
@@ -243,7 +270,7 @@ final class AtlasConnection: ObservableObject {
     private func connect(endpoint: NWEndpoint, label: String, bonjour: Bool) {
         guard wantsConnection else { return }
         cancelRetry()
-        disconnectConnectionOnly(clearSlamStatus: true)
+        disconnectConnectionOnly(clearSlamStatus: true, preserveFatal: true)
         let connection = NWConnection(to: endpoint, using: parameters())
         self.connection = connection
         activeBonjourKey = bonjour ? endpoint.debugDescription : nil
@@ -373,9 +400,12 @@ final class AtlasConnection: ObservableObject {
             guard receiveBuffer.count >= messageSize else { return }
             let payload = Data(receiveBuffer[AtlasWireProtocol.headerSize..<messageSize])
             receiveBuffer.removeSubrange(0..<messageSize)
+            let precedingWallMask = pendingWallMask
+            pendingWallMask = nil
             if !hasReceivedStreamMessage {
                 hasReceivedStreamMessage = true
                 backoff.reset()
+                DispatchQueue.main.async { [weak self] in self?.slamStatus = nil }
             }
 
             if header.type == .hello {
@@ -385,13 +415,26 @@ final class AtlasConnection: ObservableObject {
                     : AtlasWireProtocol.decodeSourceHello(payload, header: header) ?? .unknown
                 hasReceivedSourceHello = true
                 DispatchQueue.main.async { [weak self] in self?.sourceKind = source }
+            } else if header.type == .sensorStatus && header.flags == AtlasWireProtocol.sensorStatusReferenceWallMask {
+                if geometryTrackingValid, let holding = holdingWallReference,
+                   let mask = AtlasWireProtocol.decodeReferenceWallMask(payload, header: header),
+                   mask.matches(holding) {
+                    pendingWallMask = mask
+                }
             } else if header.type == .pointCloud,
                header.payloadSize == header.elementCount * AtlasWireProtocol.pointSize {
                 let worldFrame = header.flags & AtlasWireProtocol.pointCloudWorldFrame != 0
                 streamUsesWorldFrame = worldFrame
                 if !worldFrame {
+                    clearStructuralReference(at: header.timestampNanoseconds)
+                    pointCloud.invalidateSlamPose(resetOrdering: true)
+                    geometry.clearControlPoints()
                     geometry.clear(statusText: "Geometría · Requiere un mapa SLAM")
-                } else if header.elementCount == 0 {
+                } else if header.elementCount == 0 && !pointCloud.isFilteringForObservedRgb {
+                    // In RGB-only capture, zero observed colors is a valid
+                    // point snapshot even while SLAM tracks a measured reference.
+                    clearStructuralReference(at: header.timestampNanoseconds, keepPaused: recoverableTrackingLoss)
+                    geometry.clearControlPoints()
                     invalidateGeometry(at: header.timestampNanoseconds)
                     geometry.clear(statusText: "Geometría · Mapa vacío")
                 }
@@ -401,14 +444,19 @@ final class AtlasConnection: ObservableObject {
                     sequence: header.sequence,
                     timestampNanoseconds: header.timestampNanoseconds,
                     isWorldFrame: worldFrame,
-                    hasRgb: header.flags & AtlasWireProtocol.pointCloudRgb != 0
+                    hasRgb: header.flags & AtlasWireProtocol.pointCloudRgb != 0,
+                    isProvisionalRgb: header.flags & AtlasWireProtocol.pointCloudRgbProvisional != 0,
+                    wallMask: precedingWallMask
                 )
             } else if header.type == .sensorWarning,
                       let warning = AtlasWireProtocol.decodeSensorWarning(payload, header: header) {
                 publishWarning(warning)
             } else if let status = AtlasWireProtocol.decodeSlamStatus(payload, header: header) {
-                geometryTrackingValid = status.state == .tracking && !status.fatalError
+                receivedSlamStatus = status
                 if !geometryTrackingValid {
+                    clearStructuralReference(at: status.timestampNanoseconds, keepPaused: recoverableTrackingLoss)
+                    pointCloud.invalidateSlamPose(resetOrdering: status.state == .uninitialized || status.state == .initializing)
+                    geometry.clearControlPoints()
                     invalidateGeometry(at: status.timestampNanoseconds)
                     geometry.clear(statusText: status.state == .lost || status.fatalError
                                    ? "Geometría · Seguimiento detenido"
@@ -416,6 +464,70 @@ final class AtlasConnection: ObservableObject {
                 }
                 DispatchQueue.main.async { [weak self] in
                     self?.slamStatus = status
+                }
+            } else if header.type == .sensorStatus && header.flags == AtlasWireProtocol.sensorStatusLiveLoop {
+                guard let update = AtlasWireProtocol.decodeLiveLoopStatus(payload, header: header) else {
+                    connectionFailed(message: "Revisión del mapa inválida")
+                    return
+                }
+                if let revision = liveMapRevision, revision >= update.revision { continue }
+                liveMapRevision = update.revision
+                if update.revision > 0 {
+                    // The server's revision barrier precedes every point, pose and plane in the
+                    // corrected frame. The old display trail cannot be reprojected by the viewer.
+                    pointCloud.invalidateSlamPose(resetOrdering: true)
+                    pointCloud.update(data: Data(), pointCount: 0, sequence: header.sequence,
+                                      timestampNanoseconds: header.timestampNanoseconds, isWorldFrame: true)
+                    geometry.clear(statusText: "Geometría · Actualizando mapa corregido", resetOrdering: true)
+                    geometry.clearControlPoints(resetOrdering: true)
+                    structuralReferenceOrdering.reset()
+                    clearStructuralReference()
+                }
+                DispatchQueue.main.async { [weak self] in self?.liveLoopStatus = update }
+            } else if header.type == .sensorStatus && header.flags == AtlasWireProtocol.sensorStatusStructuralReference {
+                if receivedSlamStatus?.fatalError == true { continue }
+                guard let status = AtlasWireProtocol.decodeStructuralReference(payload, header: header) else {
+                    clearStructuralReference(); continue
+                }
+                if status.isDisabled {
+                    publishStructuralReference(status)
+                } else if recoverableTrackingLoss && streamUsesWorldFrame != false && status.stage == .suspended &&
+                    structuralReferenceOrdering.accept(status) {
+                    if status.isPausedForTracking { publishStructuralReference(status) }
+                    else { clearStructuralReference() }
+                } else if geometryTrackingValid && streamUsesWorldFrame != false &&
+                    structuralReferenceOrdering.accept(status) {
+                    publishStructuralReference(status)
+                }
+            } else if header.type == .sensorStatus && header.flags == AtlasWireProtocol.sensorStatusReferenceGuidance {
+                guard geometryTrackingValid, streamUsesWorldFrame != false,
+                      let guidance = AtlasWireProtocol.decodeReferenceGuidance(payload, header: header) else { continue }
+                DispatchQueue.main.async { [weak self] in
+                    // Attach to the original visible guide without extending its expiry.
+                    if let updated = self?.structuralReferenceStatus?.accepting(guidance) {
+                        self?.structuralReferenceStatus = updated
+                    }
+                }
+            } else if header.type == .sensorStatus && header.flags == AtlasWireProtocol.sensorStatusSlamPose {
+                guard let pose = AtlasWireProtocol.decodeSlamPose(payload, header: header) else {
+                    pointCloud.invalidateSlamPose(); continue
+                }
+                let tracking = geometryTrackingValid && streamUsesWorldFrame != false &&
+                    (geometryInvalidationTimestamp.map { pose.timestampNanoseconds > $0 } ?? true)
+                pointCloud.updateSlamPose(pose, allowTracking: tracking)
+            } else if header.type == .sensorStatus && header.flags == AtlasWireProtocol.sensorStatusCameraSync {
+                let status = AtlasWireProtocol.decodeCameraSyncStatus(payload, header: header)
+                pointCloud.updateCameraSync(status)
+                // Invalid telemetry clears any previous ready indication, while
+                // the independent SLAM status/geometry keep their own lifecycle.
+                DispatchQueue.main.async { [weak self] in self?.cameraSyncStatus = status }
+            } else if header.type == .sensorStatus && header.flags == AtlasWireProtocol.sensorStatusGnss {
+                guard let snapshot = AtlasWireProtocol.decodeControlPoints(payload, header: header) else {
+                    geometry.clearControlPoints(); continue
+                }
+                if geometryTrackingValid && streamUsesWorldFrame != false &&
+                    (geometryInvalidationTimestamp.map({ snapshot.timestampNanoseconds > $0 }) ?? true) {
+                    geometry.updateControlPoints(snapshot)
                 }
             } else if header.type == .sensorStatus && header.flags == AtlasWireProtocol.sensorStatusGeometry {
                 guard let snapshot = AtlasWireProtocol.decodeGeometry(payload, header: header) else {
@@ -435,7 +547,7 @@ final class AtlasConnection: ObservableObject {
         }
     }
 
-    private func disconnectConnectionOnly(clearSlamStatus: Bool) {
+    private func disconnectConnectionOnly(clearSlamStatus: Bool, preserveFatal: Bool = false) {
         connectionDeadline?.cancel()
         connectionDeadline = nil
         let oldConnection = connection
@@ -445,21 +557,67 @@ final class AtlasConnection: ObservableObject {
         cameraSendPending = false
         hasReceivedStreamMessage = false
         hasReceivedSourceHello = false
-        geometryTrackingValid = false
+        receivedSlamStatus = nil
         streamUsesWorldFrame = nil
         geometryInvalidationTimestamp = nil
+        structuralReferenceOrdering.reset()
+        liveMapRevision = nil
+        clearStructuralReference()
         geometry.clear(statusText: "Geometría · Sin conexión", resetOrdering: true)
+        geometry.clearControlPoints(resetOrdering: true)
+        pointCloud.clearProvisionalRgb()
+        pointCloud.invalidateSlamPose(resetOrdering: true)
         receiveBuffer.removeAll(keepingCapacity: true)
         DispatchQueue.main.async { [weak self] in
             self?.activeWarning = nil
             self?.warningPublicationToken = nil
             self?.sourceKind = .unknown
-            if clearSlamStatus { self?.slamStatus = nil }
+            self?.cameraSyncStatus = nil
+            self?.liveLoopStatus = nil
+            if clearSlamStatus && !(preserveFatal && self?.slamStatus?.fatalError == true) {
+                self?.slamStatus = nil
+            }
         }
     }
 
     private func invalidateGeometry(at timestamp: UInt64) {
         geometryInvalidationTimestamp = max(geometryInvalidationTimestamp ?? 0, timestamp)
+    }
+
+    private func clearStructuralReference(at timestamp: UInt64? = nil, keepPaused: Bool = false) {
+        holdingWallReference = nil
+        pendingWallMask = nil
+        pointCloud.clearWallHighlight()
+        if let timestamp { structuralReferenceOrdering.invalidate(at: timestamp) }
+        DispatchQueue.main.async { [weak self] in
+            if keepPaused && self?.structuralReferenceStatus?.isPausedForTracking == true { return }
+            self?.structuralReferencePublicationToken = nil
+            self?.structuralReferenceStatus = nil
+        }
+    }
+
+    private func publishStructuralReference(_ status: AtlasStructuralReferenceStatus) {
+        holdingWallReference = status.stage == .holding && status.hasVisibleFrame ? status : nil
+        pointCloud.clearWallHighlight(unlessHolding: holdingWallReference)
+        let token = UUID()
+        DispatchQueue.main.async { [weak self] in
+            self?.structuralReferencePublicationToken = token
+            self?.structuralReferenceStatus = status
+        }
+        // The server refreshes this status about once per second. Never leave a
+        // frozen hold timer or an apparently current anchor on a stalled stream.
+        guard !status.isDisabled else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.structuralReferencePublicationToken == token else { return }
+            self.structuralReferencePublicationToken = nil
+            self.structuralReferenceStatus = nil
+            self.networkQueue.async {
+                guard self.holdingWallReference == status else { return }
+                self.holdingWallReference = nil
+                self.pendingWallMask = nil
+                self.pointCloud.clearWallHighlight()
+            }
+        }
     }
 
     private func publishWarning(_ warning: AtlasSensorWarning) {

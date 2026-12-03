@@ -56,6 +56,8 @@ final class LiveGeometryModel: ObservableObject, @unchecked Sendable {
     @Published private(set) var statusText = "Geometría · Esperando superficies"
     @Published private(set) var generation: UInt64 = 0
     @Published private(set) var ceilingCutHeightM: Float?
+    @Published private(set) var controlPointCount = 0
+    @Published private(set) var controlPointStatusText = "GNSS · Sin puntos de control"
 
     private let lock = NSLock()
     private var latest: LiveGeometrySnapshot?
@@ -64,6 +66,63 @@ final class LiveGeometryModel: ObservableObject, @unchecked Sendable {
     private var lastSequence: UInt32?
     private var lastReceiveUptime: TimeInterval?
     private var latestStatusText = "Geometría · Esperando superficies"
+    private var controlSnapshot: GnssControlSnapshot?
+    private var controlGeneration: UInt64 = 0
+    private var controlSequence: UInt32?
+    private var controlReceiveUptime: TimeInterval?
+
+    @discardableResult
+    func updateControlPoints(_ incoming: GnssControlSnapshot) -> Bool {
+        lock.lock()
+        if let sequence = controlSequence {
+            let distance = incoming.sequence &- sequence
+            guard distance > 0 && distance < 0x8000_0000 else { lock.unlock(); return false }
+        }
+        controlGeneration &+= 1
+        var snapshot = incoming; snapshot.generation = controlGeneration
+        controlSnapshot = snapshot; controlSequence = incoming.sequence
+        controlReceiveUptime = ProcessInfo.processInfo.systemUptime
+        lock.unlock(); publishControls(); return true
+    }
+
+    func clearControlPoints(resetOrdering: Bool = false) {
+        lock.lock()
+        if resetOrdering { controlSequence = nil }
+        controlGeneration &+= 1
+        controlSnapshot = GnssControlSnapshot(generation: controlGeneration, sequence: controlSequence ?? 0,
+            timestampNanoseconds: 0, coordinateFrame: .slamLocal, points: [])
+        controlReceiveUptime = nil
+        lock.unlock(); publishControls()
+    }
+
+    func snapshotControlPoints(after generation: UInt64) -> GnssControlSnapshot? {
+        lock.lock(); defer { lock.unlock() }
+        guard let snapshot = controlSnapshot, snapshot.generation != generation else { return nil }
+        return snapshot
+    }
+
+    @discardableResult
+    func expireControlPoints(maximumAge: TimeInterval = 3) -> Bool {
+        guard maximumAge.isFinite, maximumAge >= 0 else { return false }
+        lock.lock()
+        guard let last = controlReceiveUptime,
+              ProcessInfo.processInfo.systemUptime - last > maximumAge else { lock.unlock(); return false }
+        controlGeneration &+= 1
+        controlSnapshot = GnssControlSnapshot(generation: controlGeneration, sequence: controlSequence ?? 0,
+            timestampNanoseconds: 0, coordinateFrame: .slamLocal, points: [])
+        controlReceiveUptime = nil
+        lock.unlock(); publishControls(); return true
+    }
+
+    private func publishControls() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); let snapshot = self.controlSnapshot; self.lock.unlock()
+            self.controlPointCount = snapshot?.points.count ?? 0
+            self.controlPointStatusText = self.controlPointCount == 0 ? "GNSS · Sin puntos de control"
+                : "GNSS · \(self.controlPointCount) puntos de control · \(snapshot?.coordinateFrame == .enuLocal ? "ENU" : "mapa local")"
+        }
+    }
 
     @discardableResult
     func update(_ incoming: LiveGeometrySnapshot) -> Bool {

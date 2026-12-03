@@ -19,6 +19,8 @@ struct LiveGeometryConfig {
   double minimum_surface_area_m2 = 0.12;
   double orientation_tolerance_degrees = 12.0;
   uint64_t random_seed = 7;
+  /// Preserve original input indices for local consumers of measured plane support.
+  bool collect_support_indices = false;
 };
 
 }  // namespace atlas::geometry

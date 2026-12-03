@@ -17,6 +17,7 @@ xcrun swiftc -swift-version 5 \
   "$ATLAS_NETWORK/ConnectionEndpoint.swift" \
   "$ATLAS_NETWORK/AtlasWireProtocol.swift" \
   "$ATLAS_NETWORK/AtlasConnection.swift" \
+  "$ATLAS_ROOT/apps/ios/ATLASViewer/ATLASViewer/Models/PointCloudModel.swift" \
   "$ATLAS_ROOT/apps/ios/ATLASViewer/ATLASViewer/Models/LiveGeometryModel.swift" \
   "$ATLAS_ROOT/tests/ios/AtlasConnectionIntegrationTests.swift" \
   -o "$ATLAS_TEST_BUILD/connection-tests"

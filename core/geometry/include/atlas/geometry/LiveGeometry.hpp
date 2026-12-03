@@ -24,6 +24,9 @@ struct Surface {
   /// Already in the unchanged, local metric SLAM map (Z-up).
   std::vector<std::array<float, 3>> vertices;
   std::vector<uint32_t> indices;
+  /// Optional measured inliers of occupied cells, indexed into extract_geometry's input.
+  /// Independent of the triangulated display vertices and never sent as mesh indices.
+  std::vector<size_t> support_indices;
 };
 
 struct GeometrySnapshot {

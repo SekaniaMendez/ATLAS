@@ -26,10 +26,13 @@ class ImuMotionMonitor {
 
   struct SensorState {
     bool has_acceleration = false;
+    atlas::timesync::ClockSource acceleration_clock = atlas::timesync::ClockSource::Unknown;
+    uint64_t acceleration_started_ns = 0;
     uint64_t previous_timestamp_ns = 0;
-    float previous_accel_x = 0.0F;
-    float previous_accel_y = 0.0F;
-    float previous_accel_z = 0.0F;
+    double filtered_accel_x = 0.0;
+    double filtered_accel_y = 0.0;
+    double filtered_accel_z = 0.0;
+    double high_jerk_seconds = 0.0;
     SteadyTime last_acceleration_warning{};
     SteadyTime last_rotation_warning{};
     SteadyTime last_speed_warning{};

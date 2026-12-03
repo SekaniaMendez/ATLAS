@@ -1,6 +1,6 @@
 #pragma once
-#include <atlas/timesync/SensorTimestamp.hpp>
 #include <array>
+#include <atlas/timesync/SensorTimestamp.hpp>
 #include <string>
 
 namespace atlas::sensors {
@@ -16,4 +16,4 @@ struct CameraFrame {
   std::string image_path;
   std::string calibration_json;
 };
-}
+}  // namespace atlas::sensors

@@ -60,7 +60,9 @@ func runSmoke() throws {
     let depthState = device.makeDepthStencilState(descriptor: depthDescriptor)!
 
     func render(populated: Bool, includePoints: Bool = false,
-                ceilingCut: Float = .greatestFiniteMagnitude) throws -> [UInt8] {
+                ceilingCut: Float = .greatestFiniteMagnitude,
+                rgbMode: Float = 1, pointOverride: [SmokePoint]? = nil,
+                whiteBackground: Bool = false, wallMask: [UInt8] = [0]) throws -> [UInt8] {
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm, width: 128, height: 128, mipmapped: false)
         colorDescriptor.usage = [.renderTarget]
@@ -75,7 +77,8 @@ func runSmoke() throws {
         pass.colorAttachments[0].texture = color
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+        pass.colorAttachments[0].clearColor = whiteBackground
+            ? MTLClearColorMake(1, 1, 1, 1) : MTLClearColorMake(0, 0, 0, 1)
         pass.depthAttachment.texture = depth
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.storeAction = .dontCare
@@ -84,7 +87,7 @@ func runSmoke() throws {
         let encoder = command.makeRenderCommandEncoder(descriptor: pass)!
         encoder.setDepthStencilState(depthState)
         var uniforms = SmokeUniforms()
-        uniforms.padding = SIMD2(includePoints ? 1 : 0, ceilingCut)
+        uniforms.padding = SIMD2(includePoints ? rgbMode : 0, ceilingCut)
         uniforms.pointSize = includePoints ? 6 : 1
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<SmokeUniforms>.stride, index: 1)
         if populated {
@@ -112,17 +115,20 @@ func runSmoke() throws {
             }
             encoder.setRenderPipelineState(pipelines["axisFragment"]!)
             encoder.drawPrimitives(type: .line, vertexStart: 0, vertexCount: 2)
-            if includePoints {
-                // Exact wire layout; one blue return above the cut and another
-                // below it, both nearer than the fitted surface.
-                let points = [SmokePoint(x: -0.3, y: 0.5, z: 0.3),
-                              SmokePoint(x: -0.3, y: 0.75, z: -0.6)]
-                points.withUnsafeBytes { bytes in
-                    encoder.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 0)
-                }
-                encoder.setRenderPipelineState(pipelines["viewerPointFragment"]!)
-                encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: points.count)
+        }
+        if includePoints && (populated || pointOverride != nil) {
+            // Exact wire layout; default fixture has blue returns on both sides
+            // of the ceiling cut, nearer than the fitted surface.
+            let points = pointOverride ?? [SmokePoint(x: -0.3, y: 0.5, z: 0.3),
+                                           SmokePoint(x: -0.3, y: 0.75, z: -0.6)]
+            points.withUnsafeBytes { bytes in
+                encoder.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 0)
             }
+            wallMask.withUnsafeBytes { bytes in
+                encoder.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 2)
+            }
+            encoder.setRenderPipelineState(pipelines["viewerPointFragment"]!)
+            encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: points.count)
         }
         encoder.endEncoding()
         command.commit()
@@ -171,7 +177,47 @@ func runSmoke() throws {
     try require(restored == allLayers, "Showing the ceiling did not restore the identical measured scene")
     let allCut = try render(populated: true, includePoints: true, ceilingCut: -1)
     try require(allCut == empty, "The same map-height cut was not applied to all three layers")
+    let black = SmokePoint(x: -0.3, y: 0, z: 0, reflectivity: 0, tag: 0, reserved: 0x0100)
+    let invalid = SmokePoint(x: -0.3, y: 0.4, z: 0, reflectivity: 255, tag: 255, reserved: 0x00ff)
+    let malformed = SmokePoint(x: -0.3, y: -0.4, z: 0, reflectivity: 255, tag: 255, reserved: 0xffff)
+    let onlyBlack = try render(populated: false, includePoints: true, rgbMode: 2,
+                               pointOverride: [black], whiteBackground: true)
+    let blackAndInvalid = try render(populated: false, includePoints: true, rgbMode: 2,
+                                     pointOverride: [black, invalid, malformed], whiteBackground: true)
+    try require(onlyBlack == blackAndInvalid, "RGB-only shader displayed invalid color bytes")
+    let blackPixels = stride(from: 0, to: onlyBlack.count, by: 4).filter {
+        onlyBlack[$0] == 0 && onlyBlack[$0 + 1] == 0 && onlyBlack[$0 + 2] == 0
+    }.count
+    try require(blackPixels > 10, "Valid true-black RGB was hidden as if missing color")
+    let white = SmokePoint(x: -0.3, y: 0.7, z: 0, reflectivity: 255, tag: 255, reserved: 0x01ff)
+    let original = try render(populated: false, includePoints: true, rgbMode: 2,
+                              pointOverride: [black, white, invalid, malformed])
+    let highlighted = try render(populated: false, includePoints: true, rgbMode: 4,
+                                 pointOverride: [black, white, invalid, malformed], wallMask: [0b1101])
+    var tintedPixels = 0
+    for i in stride(from: 0, to: highlighted.count, by: 4) where original[i..<i+3] != highlighted[i..<i+3] {
+        let pixel = i / 4
+        try require((60...68).contains(pixel % 128) && (60...68).contains(pixel / 128) &&
+                    highlighted[i] > 210 && highlighted[i + 1] < 55 && highlighted[i + 2] == 255,
+                    "Unselected or unobserved wall point changed color")
+        tintedPixels += 1
+    }
+    try require(tintedPixels > 10, "A selected camera-black wall did not render magenta")
+    let released = try render(populated: false, includePoints: true, rgbMode: 2,
+                              pointOverride: [black, white, invalid, malformed], wallMask: [0b1111])
+    try require(original == released, "Clearing the wall highlight did not restore the exact original image")
+    let restoredUncolored = try render(populated: false, includePoints: true, rgbMode: 1,
+                                       pointOverride: [invalid], whiteBackground: true)
+    var grayPixels = 0
+    for offset in stride(from: 0, to: restoredUncolored.count, by: 4) {
+        let blue = restoredUncolored[offset]
+        let green = restoredUncolored[offset + 1]
+        let red = restoredUncolored[offset + 2]
+        if blue > 130 && blue < 150 && blue == green && blue == red { grayPixels += 1 }
+    }
+    try require(grayPixels > 10, "Restored uncolored RGB points were not neutral gray")
     print("Metal smoke passed: 5 pipelines, \(redPixels) surface pixels, \(greenPixels) axis pixels, empty frame cleared; reversible ceiling cut verified on points, crossing triangles and axes.")
+    print("RGB-only Metal passed: explicit validity, true black remains visible, invalid samples hidden, optional uncolored layer neutral gray.")
 }
 
 do { try runSmoke() } catch { fputs("\(error)\n", stderr); exit(1) }

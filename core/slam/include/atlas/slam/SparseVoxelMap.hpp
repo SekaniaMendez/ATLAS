@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -23,6 +24,7 @@ struct MapPoint {
   std::array<uint8_t, 3> rgb{0, 0, 0};
   bool has_color = false;
   uint64_t color_timestamp_ns = 0; // runtime evidence only; archive retains RGB
+  uint64_t observation_timestamp_ns = 0; // LiDAR pose used to place this sample; runtime only
 };
 
 struct VoxelKey {
@@ -61,8 +63,48 @@ struct VoxelAddress {
   uint16_t local_index = 0;
 };
 
+/// A block has 64 independently allocated rows of eight x-adjacent slots.
+/// Read access to an unallocated row sees empty voxels and never allocates.
+/// Rows do not move as other rows fill. Logical iteration keeps x/y/z order.
+class VoxelRows {
+ public:
+  using Row = std::array<Voxel, kVoxelBlockSide>;
+  VoxelRows() = default;
+  VoxelRows(const VoxelRows& other);
+  VoxelRows(VoxelRows&&) noexcept = default;
+  VoxelRows& operator=(VoxelRows other) noexcept;
+  [[nodiscard]] static constexpr size_t size() noexcept { return kVoxelsPerBlock; }
+  [[nodiscard]] bool has_row(size_t index) const noexcept {
+    return static_cast<bool>(rows_[index / kVoxelBlockSide]);
+  }
+  [[nodiscard]] const Voxel& operator[](size_t index) const noexcept {
+    const auto& row = rows_[index / kVoxelBlockSide];
+    return row ? (*row)[index % kVoxelBlockSide] : empty_;
+  }
+  class ConstIterator {
+   public:
+    ConstIterator(const VoxelRows* rows, size_t index) : rows_(rows), index_(index) {}
+    const Voxel& operator*() const { return (*rows_)[index_]; }
+    ConstIterator& operator++() { ++index_; return *this; }
+    bool operator==(const ConstIterator&) const = default;
+   private:
+    const VoxelRows* rows_;
+    size_t index_;
+  };
+  [[nodiscard]] ConstIterator begin() const noexcept { return {this, 0}; }
+  [[nodiscard]] ConstIterator end() const noexcept { return {this, size()}; }
+
+ private:
+  friend class SparseVoxelMap;
+  friend class atlas::storage::VoxelMapArchive;
+  Voxel& ensure(size_t index);
+  bool release_if_empty(size_t index) noexcept;
+  static inline const Voxel empty_{};
+  std::array<std::unique_ptr<Row>, kVoxelsPerBlock / kVoxelBlockSide> rows_{};
+};
+
 struct VoxelBlock {
-  std::array<Voxel, kVoxelsPerBlock> voxels;
+  VoxelRows voxels;
   size_t occupied_voxel_count = 0;
   uint64_t revision = 0;
   bool change_pending = false;
@@ -103,17 +145,20 @@ struct VoxelMapMemoryStats {
   size_t estimated_bytes = 0;
 };
 
-/// Globally sparse, locally dense canvas. Only observed blocks allocate voxel
-/// metadata; unobserved cells inside those blocks have no sample allocation.
+/// Globally sparse canvas with locally dense rows. Only rows containing
+/// observations allocate voxel metadata, and only measured cells allocate samples.
 /// Missing cells are unknown, not confirmed free space.
 ///
 /// Single-threaded: externally synchronize all reads/writes or copy a snapshot.
-/// Voxel/block pointers survive insertions and hash rehashing, but not erasure of
-/// their block, clear() or destruction. Samples can change on mutation. No sensor integration,
+/// Pointers to retained voxels survive insertions, hash rehashing and erasure of
+/// other cells; erasing their cell, clear() or destruction invalidates them.
+/// Samples can change on mutation. No sensor integration,
 /// surface fitting, persistence, eviction or GNSS projection is performed here.
 class SparseVoxelMap {
  public:
   using Storage = std::unordered_map<BlockKey, VoxelBlock, BlockKeyHash>;
+  static constexpr size_t kResidentBlockBytes = sizeof(Storage::value_type);
+  static constexpr size_t kVoxelRowBytes = sizeof(VoxelRows::Row);
   explicit SparseVoxelMap(SparseVoxelMapConfig config = {});
 
   [[nodiscard]] const SparseVoxelMapConfig& config() const noexcept { return config_; }
@@ -148,6 +193,11 @@ class SparseVoxelMap {
                                                     uint32_t radius = 1) const;
 
   [[nodiscard]] size_t block_count() const noexcept { return blocks_.size(); }
+  /// Block key/metadata and currently allocated voxel rows, excluding samples,
+  /// allocator overhead, hash buckets and pending notifications.
+  [[nodiscard]] size_t block_storage_bytes() const noexcept {
+    return blocks_.size() * kResidentBlockBytes + allocated_rows_ * kVoxelRowBytes;
+  }
   [[nodiscard]] size_t voxel_count() const noexcept { return voxel_count_; }
   /// Sum of observation counts still represented by the retained cells, not lifetime input.
   [[nodiscard]] uint64_t accepted_hit_count() const noexcept { return accepted_hit_count_; }
@@ -170,6 +220,7 @@ class SparseVoxelMap {
   std::vector<BlockKey> pending_blocks_;
   std::unordered_map<BlockKey, uint64_t, BlockKeyHash> removed_blocks_;
   size_t voxel_count_ = 0;
+  size_t allocated_rows_ = 0;
   uint64_t accepted_hit_count_ = 0;
   uint64_t revision_ = 0;
   bool reset_pending_ = true;

@@ -4,6 +4,14 @@ Native SwiftUI + Metal viewer for point clouds processed by ATLAS on the Mac.
 The app discovers the Mac with Bonjour (`_atlas._tcp`) and also supports a
 manual IPv4 address. The binary TCP stream uses port `47777`.
 
+With `./startFusion.sh --sectores-foto` running on the Mac, tap **Malla** on
+the recording iPhone to inspect the latest textured sectors. The tab uses the
+connected Mac's HTTP viewer on port `47778` while the recording remains in
+the foreground. A second iPad can open `http://MAC_ADDRESS:47778/` directly
+in Safari to observe the same survey. Use Safari on that second device because
+opening ATLAS Viewer there would also attempt a connection to the capture TCP
+server, which accepts a single client.
+
 For sensor-frame LiDAR on a physical iPhone, enabling the camera in Settings
 starts ARKit and offers provisional camera RGB or a calibration overlay using the selected rigid
 LiDAR-to-camera profile. SLAM maps use an orbital view on both iPhone and
@@ -131,21 +139,22 @@ The current mount convention places the MID360 optical hemisphere (`+Z`) toward
 the top of the iPhone, its connector toward the screen, and Livox `+X` toward
 the rear-camera viewing direction. The GPU frustum test keeps only points in
 front of the camera and inside the current ARKit image bounds.
-The current RGB is a live overlay, so motion can expose timing error between
-the Ethernet LiDAR frame and the latest camera frame. Persistent RGB maps will
-require synchronized camera keyframes and SLAM poses on the Mac.
+The calibration overlay uses the latest camera frame. For persistent RGB maps,
+`./startFusion.sh` streams camera images to the Mac during the scan. At shutdown,
+the Mac sends a compact PLY with observed colors to the iPhone. Open it under
+**Mapa → Ajustes → Abrir mapa RGB guardado**.
 
 ## Record camera keyframes
 
-Tap **Grabar cámara**, then **Detener captura** and wait for completion. Native
+For a manual recording, tap **Grabar fotos y poses**, then **Detener grabación**. Native
 JPEG keyframes (up to 5 fps, one image in flight), ARKit timestamps/intrinsics/
 local poses, tracking status and the selected calibration profile are saved under
 Files → On My iPhone → ATLAS Viewer → ATLASCaptures. Lens/profile changes are
 disabled during capture. Pausing/restarting ARKit ends the capture session.
 
-Copy the whole folder alongside the Mac raw recording. These are separate clock
-domains: images are not yet sent to the Mac or automatically synchronized/fused
-with LiDAR. A complete camera capture has `complete.json`. See
+Use `./startFusion.sh --save-camera-originals` for a joint RGB scan that also
+keeps the original images and pose log. The supervisor copies them to the Mac
+after recording. A complete camera recording has `complete.json`. See
 [capture and synchronization](../../../docs/CAPTURE_AND_SYNCHRONIZATION.md).
 
 ## Stream format (version 1)

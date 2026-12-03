@@ -106,6 +106,33 @@ void disconnected_and_oblique() {
   }
 }
 
+void original_support_indices() {
+  auto points = wall(true, -3.5);
+  const auto right = wall(false, 3.5);
+  points.insert(points.end(), right.begin(), right.end());
+  std::reverse(points.begin(), points.end());
+  points.insert(points.begin(), {.z_m = std::numeric_limits<float>::quiet_NaN()});
+  // Isolated on-plane return in the left wall's hole, then an off-plane return.
+  points.insert(points.begin(), {.x_m=-3.5F, .z_m=.5F});
+  points.push_back({.x_m=3.5F, .z_m=3.F});
+  geometry::LiveGeometryConfig config;
+  config.maximum_input_points = points.size()/2;
+  config.collect_support_indices = true;
+  const auto snapshot = geometry::extract_geometry(points, 42, config);
+  check(snapshot.surfaces.size() == 2, "disconnected planes unexpectedly merged");
+  std::vector<bool> used(points.size());
+  for (const auto& surface : snapshot.surfaces) {
+    check(surface.support_indices.size() == surface.support_count, "missing measured inliers");
+    for (const auto index : surface.support_indices) {
+      check(index < points.size() && !used[index], "support index duplicated or out of bounds");
+      const auto& p = points[index];
+      check((surface.origin[0] < 0) == (p.x_m < 0) && p.z_m == .5F, "index belongs to another plane");
+      check(index > 1, "highlighted an invalid return or a hole in the wall");
+      used[index] = true;
+    }
+  }
+}
+
 void invalid_and_limits() {
   std::vector<sensors::LidarPoint> sparse{{.x_m = 1}, {.y_m = 2}, {.z_m = 3}};
   sparse.push_back({.x_m = std::numeric_limits<float>::quiet_NaN()});
@@ -133,6 +160,7 @@ int main() {
     const auto start = std::chrono::steady_clock::now();
     holes_and_replacement();
     disconnected_and_oblique();
+    original_support_indices();
     invalid_and_limits();
     std::cout << "Live geometry tests passed in "
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";

@@ -1,5 +1,6 @@
 #include <atlas/slam/SparseVoxelMap.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -44,6 +45,31 @@ void validate_bounds(const std::optional<MapBounds>& bounds) {
 }
 
 }  // namespace
+
+VoxelRows::VoxelRows(const VoxelRows& other) {
+  for (size_t i = 0; i < rows_.size(); ++i)
+    if (other.rows_[i]) rows_[i] = std::make_unique<Row>(*other.rows_[i]);
+}
+
+VoxelRows& VoxelRows::operator=(VoxelRows other) noexcept {
+  rows_.swap(other.rows_);
+  return *this;
+}
+
+Voxel& VoxelRows::ensure(size_t index) {
+  auto& row = rows_[index / kVoxelBlockSide];
+  if (!row) row = std::make_unique<Row>();
+  return (*row)[index % kVoxelBlockSide];
+}
+
+bool VoxelRows::release_if_empty(size_t index) noexcept {
+  auto& row = rows_[index / kVoxelBlockSide];
+  if (!row || std::any_of(row->begin(), row->end(), [](const Voxel& voxel) {
+        return voxel.hit_count != 0;
+      })) return false;
+  row.reset();
+  return true;
+}
 
 size_t VoxelKeyHash::operator()(const VoxelKey& key) const noexcept {
   return hash_coordinates(key.x, key.y, key.z);
@@ -146,31 +172,35 @@ VoxelInsertResult SparseVoxelMap::insert(const MapPoint& point) {
   const auto address = address_for(*key);
   auto [iterator, new_block] = blocks_.try_emplace(address.block);
   auto& block = iterator->second;
-  auto& voxel = block.voxels[address.local_index];
+  const bool new_row = !block.voxels.has_row(address.local_index);
   // Queue before changing geometry, then roll back if sample allocation fails.
   // Existing blocks preserve content and notifications on allocation failure.
   const bool queue_change = !block.change_pending && !removed_blocks_.contains(address.block);
   bool queued = false;
+  Voxel* slot = nullptr;
   try {
     if (queue_change) {
       pending_blocks_.push_back(address.block);
       queued = true;
     }
-    if (voxel.samples.size() < config_.max_samples_per_voxel) {
-      voxel.samples.push_back(point);
+    slot = &block.voxels.ensure(address.local_index);
+    if (slot->samples.size() < config_.max_samples_per_voxel) {
+      slot->samples.push_back(point);
     } else {
-      voxel.samples[voxel.hit_count % config_.max_samples_per_voxel] = point;
+      slot->samples[slot->hit_count % config_.max_samples_per_voxel] = point;
     }
   } catch (...) {
     if (queued) pending_blocks_.pop_back();
+    if (new_row) block.voxels.release_if_empty(address.local_index);
     if (new_block) blocks_.erase(iterator);
     throw;
   }
-  if (voxel.hit_count == 0) {
+  if (new_row) ++allocated_rows_;
+  if (slot->hit_count == 0) {
     ++voxel_count_;
     ++block.occupied_voxel_count;
   }
-  ++voxel.hit_count;
+  ++slot->hit_count;
   ++accepted_hit_count_;
   block.revision = ++revision_;
   block.change_pending = true;
@@ -182,7 +212,7 @@ void SparseVoxelMap::replace_samples(const VoxelKey& key, std::vector<MapPoint> 
   const auto address = address_for(key);
   auto it = blocks_.find(address.block);
   auto& block = it->second;
-  auto& voxel = block.voxels[address.local_index];
+  auto& voxel = block.voxels.ensure(address.local_index);
   require_revision_capacity();
   const bool remove_block = samples.empty() && block.occupied_voxel_count == 1;
   if (remove_block) removed_blocks_.emplace(address.block, revision_ + 1);
@@ -196,7 +226,11 @@ void SparseVoxelMap::replace_samples(const VoxelKey& key, std::vector<MapPoint> 
   voxel.samples = std::move(samples);
   voxel.hit_count = voxel.samples.size();
   accepted_hit_count_ += voxel.hit_count;
-  if (!voxel.hit_count) { --voxel_count_; --block.occupied_voxel_count; }
+  if (!voxel.hit_count) {
+    --voxel_count_;
+    --block.occupied_voxel_count;
+    if (block.voxels.release_if_empty(address.local_index)) --allocated_rows_;
+  }
   block.revision = ++revision_;
   block.change_pending = true;
   if (remove_block) blocks_.erase(it);
@@ -243,14 +277,44 @@ std::vector<VoxelNeighbor> SparseVoxelMap::neighbors(const VoxelKey& center, uin
   if (radius > 8) throw std::invalid_argument("SparseVoxelMap neighborhood radius must be <=8");
   std::vector<VoxelNeighbor> result;
   const int64_t r = radius;
-  for (int64_t z = static_cast<int64_t>(center.z) - r; z <= static_cast<int64_t>(center.z) + r; ++z) {
-    if (z < INT32_MIN || z > INT32_MAX) continue;
-    for (int64_t y = static_cast<int64_t>(center.y) - r; y <= static_cast<int64_t>(center.y) + r; ++y) {
-      if (y < INT32_MIN || y > INT32_MAX) continue;
-      for (int64_t x = static_cast<int64_t>(center.x) - r; x <= static_cast<int64_t>(center.x) + r; ++x) {
-        if (x < INT32_MIN || x > INT32_MAX) continue;
+  const VoxelKey first{
+      static_cast<int32_t>(std::max<int64_t>(INT32_MIN, static_cast<int64_t>(center.x) - r)),
+      static_cast<int32_t>(std::max<int64_t>(INT32_MIN, static_cast<int64_t>(center.y) - r)),
+      static_cast<int32_t>(std::max<int64_t>(INT32_MIN, static_cast<int64_t>(center.z) - r))};
+  const VoxelKey last{
+      static_cast<int32_t>(std::min<int64_t>(INT32_MAX, static_cast<int64_t>(center.x) + r)),
+      static_cast<int32_t>(std::min<int64_t>(INT32_MAX, static_cast<int64_t>(center.y) + r)),
+      static_cast<int32_t>(std::min<int64_t>(INT32_MAX, static_cast<int64_t>(center.z) + r))};
+  const auto first_block = address_for(first).block, last_block = address_for(last).block;
+  const size_t nx = static_cast<size_t>(last_block.x - first_block.x + 1);
+  const size_t ny = static_cast<size_t>(last_block.y - first_block.y + 1);
+  // A radius of at most eight spans at most three blocks on each axis. Cache
+  // only this query: mutations between queries must be immediately observable.
+  // For the usual radius two this replaces 125 hash lookups with at most eight.
+  std::array<const VoxelBlock*, 27> blocks{};
+  size_t index = 0;
+  for (int32_t z = first_block.z; z <= last_block.z; ++z)
+    for (int32_t y = first_block.y; y <= last_block.y; ++y)
+      for (int32_t x = first_block.x; x <= last_block.x; ++x)
+        blocks[index++] = find_block({x, y, z});
+
+  // Keep the original z/y/x neighbor order, including across block boundaries.
+  // Registration tie-breaking and floating-point fits rely on that order.
+  for (int64_t z = first.z; z <= last.z; ++z) {
+    const auto bz = block_index(static_cast<int32_t>(z));
+    const size_t z_block = static_cast<size_t>(bz - first_block.z) * nx * ny;
+    const size_t z_local = static_cast<size_t>(z - static_cast<int64_t>(bz) * 8) * 64;
+    for (int64_t y = first.y; y <= last.y; ++y) {
+      const auto by = block_index(static_cast<int32_t>(y));
+      const size_t yz_block = z_block + static_cast<size_t>(by - first_block.y) * nx;
+      const size_t yz_local = z_local + static_cast<size_t>(y - static_cast<int64_t>(by) * 8) * 8;
+      for (int64_t x = first.x; x <= last.x; ++x) {
+        const auto bx = block_index(static_cast<int32_t>(x));
+        const auto* block = blocks[yz_block + static_cast<size_t>(bx - first_block.x)];
+        if (!block) continue;
+        const auto& voxel = block->voxels[yz_local + static_cast<size_t>(x - static_cast<int64_t>(bx) * 8)];
         const VoxelKey key{static_cast<int32_t>(x), static_cast<int32_t>(y), static_cast<int32_t>(z)};
-        if (const auto* voxel = find(key)) result.push_back({key, voxel});
+        if (voxel.hit_count != 0) result.push_back({key, &voxel});
       }
     }
   }
@@ -279,8 +343,8 @@ VoxelMapMemoryStats SparseVoxelMap::memory_stats() const noexcept {
   VoxelMapMemoryStats result;
   result.block_count = blocks_.size();
   result.occupied_voxel_count = voxel_count_;
-  result.allocated_voxel_slots = blocks_.size() * kVoxelsPerBlock;
-  result.block_storage_bytes = blocks_.size() * sizeof(Storage::value_type);
+  result.allocated_voxel_slots = allocated_rows_ * kVoxelBlockSide;
+  result.block_storage_bytes = block_storage_bytes();
   for (const auto& [key, block] : blocks_) {
     (void)key;
     for (const auto& voxel : block.voxels) {
@@ -303,6 +367,7 @@ void SparseVoxelMap::clear() {
   pending_blocks_.clear();
   removed_blocks_.clear();
   voxel_count_ = 0;
+  allocated_rows_ = 0;
   accepted_hit_count_ = 0;
   ++revision_;
   reset_pending_ = true;

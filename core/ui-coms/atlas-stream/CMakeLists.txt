@@ -7,6 +7,7 @@ target_sources(atlas_ui_stream
     src/CameraWireProtocol.cpp
     src/CameraReceiver.cpp
     src/GeometryWireProtocol.cpp
+    src/GnssWireProtocol.cpp
     src/LiveGeometryWorker.cpp
 )
 

@@ -28,6 +28,13 @@ struct VoxelRegistrationConfig {
   double max_condition_number = 100000.0;
   /// Eigenvalue threshold of the mean, range-normalized information matrix.
   double minimum_information_eigenvalue = 0.00001;
+  /// Bound the influence of densely sampled patches. Regions are indexed in
+  /// the scan frame; quality/rank tests use the same weighted information as
+  /// the solve. The SLAM engine uses this for retry/recovery, leaving healthy
+  /// normal tracking associations unchanged.
+  bool balance_reference_regions = true;
+  double reference_region_size_m = 1.0;
+  size_t maximum_region_correspondences = 20;
 };
 
 }  // namespace atlas::slam

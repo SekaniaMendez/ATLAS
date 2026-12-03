@@ -7,6 +7,8 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <array>
+#include <map>
 #include <vector>
 
 namespace atlas::slam {
@@ -25,11 +27,18 @@ struct Neighbor {
   Eigen::Vector3d point;
 };
 
+struct Plane {
+  Eigen::Vector3d center;
+  Eigen::Vector3d normal;
+};
+
 struct Linearization {
   Matrix6 information = Matrix6::Zero();
   Vector6 gradient = Vector6::Zero();
   size_t count = 0;
   double squared_error = 0.0;
+  double total_weight = 0.0;
+  size_t regions = 0;
 };
 
 bool positive_finite(double value) { return std::isfinite(value) && value > 0.0; }
@@ -55,6 +64,7 @@ bool valid_config(const VoxelRegistrationConfig& c) {
       positive_finite(c.minimum_correspondence_ratio) && c.minimum_correspondence_ratio <= 1.0 &&
       positive_finite(c.max_condition_number) && c.max_condition_number >= 1.0 &&
       positive_finite(c.minimum_information_eigenvalue) &&
+      positive_finite(c.reference_region_size_m) && c.maximum_region_correspondences > 0 &&
       std::isfinite(c.max_correspondence_distance_m * c.max_correspondence_distance_m) &&
       std::isfinite(c.minimum_plane_spread_m * c.minimum_plane_spread_m);
 }
@@ -80,20 +90,67 @@ PoseEstimate pose_of(const Transform& transform, const PoseEstimate& reference) 
   return pose;
 }
 
+std::optional<Plane> fit_plane(std::span<const Neighbor> neighbors,
+                               const VoxelRegistrationConfig& config) {
+  Eigen::Vector3d center = Eigen::Vector3d::Zero();
+  for (const auto& neighbor : neighbors) center += neighbor.point;
+  center /= static_cast<double>(neighbors.size());
+  Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
+  for (const auto& neighbor : neighbors) {
+    const Eigen::Vector3d difference = neighbor.point - center;
+    covariance.noalias() += difference * difference.transpose();
+  }
+  covariance /= static_cast<double>(neighbors.size());
+  if (!covariance.allFinite()) return std::nullopt;
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eigen(covariance);
+  const double minimum_spread_squared =
+      config.minimum_plane_spread_m * config.minimum_plane_spread_m;
+  if (eigen.info() != Eigen::Success ||
+      eigen.eigenvalues()[1] < minimum_spread_squared ||
+      eigen.eigenvalues()[0] > config.max_planarity_ratio * eigen.eigenvalues()[1])
+    return std::nullopt;
+  const Eigen::Vector3d normal = eigen.eigenvectors().col(0);
+  for (const auto& neighbor : neighbors)
+    if (std::abs(normal.dot(neighbor.point - center)) > config.max_plane_residual_m)
+      return std::nullopt;
+  return Plane{center, normal};
+}
+
 Linearization linearize(const std::vector<Eigen::Vector3d>& points,
                         const Transform& transform, const SparseVoxelMap& map,
-                        const VoxelRegistrationConfig& config, double lever_arm) {
+                        const VoxelRegistrationConfig& config, double lever_arm,
+                        bool adaptive_neighborhoods,
+                        std::vector<std::optional<Plane>>* fixed_planes = nullptr,
+                        bool populate_planes = false) {
   Linearization result;
   const double max_distance_squared =
       config.max_correspondence_distance_m * config.max_correspondence_distance_m;
-  const double minimum_spread_squared =
-      config.minimum_plane_spread_m * config.minimum_plane_spread_m;
   std::vector<Neighbor> neighbors;
-  for (const auto& point : points) {
+  using Region = std::array<int64_t, 4>;
+  struct Correspondence { Vector6 jacobian; double residual, robust_weight; Region region; };
+  std::vector<Correspondence> correspondences;
+  correspondences.reserve(points.size());
+  std::map<Region, size_t> regions;
+  std::map<Region, size_t> populations;
+  const auto region_of = [&](const Eigen::Vector3d& point) -> std::optional<Region> {
+    const Eigen::Vector3d cell = (point / config.reference_region_size_m).array().floor();
+    if ((cell.array().abs() > static_cast<double>(INT32_MAX)).any()) return std::nullopt;
+    return Region{static_cast<int64_t>(cell.x()), static_cast<int64_t>(cell.y()),
+                  static_cast<int64_t>(cell.z()), 0};
+  };
+  // Fixed scan-space populations: neither changing PCA normals nor the current
+  // candidate pose can move a query between weight bins inside the solve.
+  if (config.balance_reference_regions)
+    for (const auto& point : points) if (auto region = region_of(point)) ++populations[*region];
+  for (size_t query_index = 0; query_index < points.size(); ++query_index) {
+    const auto& point = points[query_index];
     // A left rotation increment is applied around the sensor origin, not around
     // the project origin, so distant map coordinates cannot spoil conditioning.
     const Eigen::Vector3d rotated = transform.rotation * point;
     const Eigen::Vector3d world = rotated + transform.translation;
+    std::optional<Plane> plane;
+    if (fixed_planes && !populate_planes) plane = (*fixed_planes)[query_index];
+    else {
     const auto key = map.voxel_key_for({world.x(), world.y(), world.z()});
     if (!key) continue;
     neighbors.clear();
@@ -120,41 +177,54 @@ Linearization linearize(const std::vector<Eigen::Vector3d>& points,
                          return a.squared_distance < b.squared_distance;
                        });
     }
-    Eigen::Vector3d center = Eigen::Vector3d::Zero();
-    for (size_t i = 0; i < count; ++i) center += neighbors[i].point;
-    center /= static_cast<double>(count);
-    Eigen::Matrix3d covariance = Eigen::Matrix3d::Zero();
-    for (size_t i = 0; i < count; ++i) {
-      const Eigen::Vector3d difference = neighbors[i].point - center;
-      covariance.noalias() += difference * difference.transpose();
-    }
-    covariance /= static_cast<double>(count);
-    if (!covariance.allFinite()) continue;
-    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eigen(covariance);
-    if (eigen.info() != Eigen::Success ||
-        eigen.eigenvalues()[1] < minimum_spread_squared ||
-        eigen.eigenvalues()[0] > config.max_planarity_ratio * eigen.eigenvalues()[1]) continue;
-    const Eigen::Vector3d normal = eigen.eigenvectors().col(0);
-    bool consistent_plane = true;
-    for (size_t i = 0; i < count; ++i) {
-      if (std::abs(normal.dot(neighbors[i].point - center)) > config.max_plane_residual_m) {
-        consistent_plane = false;
-        break;
+    plane = fit_plane(std::span(neighbors).first(count), config);
+    const auto adaptive_minimum = std::max<size_t>(6, config.minimum_plane_neighbors);
+    if (adaptive_neighborhoods && !plane && count > adaptive_minimum) {
+      // At door frames a broad neighborhood can straddle two valid surfaces.
+      // Shrink only a geometrically invalid fit (12 -> 8 -> 6 by default),
+      // retaining independent cells, planar spread and every quality limit.
+      std::sort(neighbors.begin(), neighbors.begin() + static_cast<std::ptrdiff_t>(count),
+                [](const Neighbor& a, const Neighbor& b) {
+                  return a.squared_distance < b.squared_distance;
+                });
+      auto fit_count = count;
+      while (!plane && fit_count > adaptive_minimum) {
+        fit_count = std::max(adaptive_minimum, fit_count * 2 / 3);
+        plane = fit_plane(std::span(neighbors).first(fit_count), config);
       }
     }
-    const double residual = normal.dot(world - center);
-    if (!consistent_plane || !std::isfinite(residual) ||
+    if (fixed_planes) (*fixed_planes)[query_index] = plane;
+    }
+    if (!plane) continue;
+    const auto& normal = plane->normal;
+    // Select the surface from map geometry, never by trying smaller subsets
+    // until the current query's residual happens to pass.
+    const double residual = normal.dot(world - plane->center);
+    if (!std::isfinite(residual) ||
         std::abs(residual) > config.max_plane_residual_m) continue;
     const double weight = std::abs(residual) <= config.huber_delta_m
         ? 1.0 : config.huber_delta_m / std::abs(residual);
     Vector6 jacobian;
     jacobian.head<3>() = rotated.cross(normal) / lever_arm;
     jacobian.tail<3>() = normal;
-    result.information.noalias() += weight * jacobian * jacobian.transpose();
-    result.gradient.noalias() += weight * jacobian * residual;
+    const auto region_value = region_of(point);
+    if (!region_value) continue;
+    const auto& region = *region_value;
+    ++regions[region];
+    correspondences.push_back({jacobian, residual, weight, region});
     result.squared_error += residual * residual;
     ++result.count;
   }
+  for (const auto& match : correspondences) {
+    const double balance = config.balance_reference_regions
+        ? std::min(1.0, double(config.maximum_region_correspondences) / double(populations.at(match.region)))
+        : 1.0;
+    const double weight = balance * match.robust_weight;
+    result.information.noalias() += weight * match.jacobian * match.jacobian.transpose();
+    result.gradient.noalias() += weight * match.jacobian * match.residual;
+    result.total_weight += weight;
+  }
+  result.regions = regions.size();
   return result;
 }
 
@@ -162,6 +232,8 @@ bool inspect(const Linearization& linearization, size_t query_count,
              const VoxelRegistrationConfig& config, RegistrationResult& result,
              Eigen::SelfAdjointEigenSolver<Matrix6>& eigen) {
   result.correspondences = linearization.count;
+  result.reference_regions = linearization.regions;
+  result.effective_correspondences = linearization.total_weight;
   result.rmse_m = linearization.count
       ? std::sqrt(linearization.squared_error / static_cast<double>(linearization.count)) : 0.0;
   if (linearization.count < config.minimum_correspondences ||
@@ -170,11 +242,14 @@ bool inspect(const Linearization& linearization, size_t query_count,
     result.failure = RegistrationFailure::InsufficientCorrespondences;
     return false;
   }
-  if (!linearization.information.allFinite() || !linearization.gradient.allFinite()) {
+  if (!linearization.information.allFinite() || !linearization.gradient.allFinite() ||
+      !positive_finite(linearization.total_weight)) {
     result.failure = RegistrationFailure::NumericalFailure;
     return false;
   }
-  eigen.compute(linearization.information / static_cast<double>(linearization.count));
+  const double normalization = config.balance_reference_regions
+      ? linearization.total_weight : double(linearization.count);
+  eigen.compute(linearization.information / normalization);
   if (eigen.info() != Eigen::Success) {
     result.failure = RegistrationFailure::NumericalFailure;
     return false;
@@ -197,11 +272,36 @@ VoxelRegistration::VoxelRegistration(VoxelRegistrationConfig config) : config_(c
 
 RegistrationResult VoxelRegistration::align(std::span<const sensors::LidarPoint> points,
                                            const PoseEstimate& initial,
-                                           const SparseVoxelMap& map) const {
+                                           const SparseVoxelMap& map,
+                                           std::span<const uint8_t> eligible) const {
+  const auto result = align_once(points, initial, map, false, eligible);
+  if (result.failure == RegistrationFailure::InsufficientCorrespondences) {
+    // Preserve healthy broad-neighborhood estimates. If mixed surfaces removed
+    // too much support, retry from the ORIGINAL prediction and unchanged map.
+    // Keep one neighborhood policy throughout the retry and final validation.
+    // Degeneracy, excessive corrections/residuals and nonconvergence are not
+    // reasons to try this alternative association.
+    const auto adaptive = align_once(points, initial, map, true, eligible);
+    if (adaptive.accepted) return adaptive;
+  }
+  return result;
+}
+
+RegistrationResult VoxelRegistration::align_stable(std::span<const sensors::LidarPoint> points,
+    const PoseEstimate& initial, const SparseVoxelMap& map, std::span<const uint8_t> eligible) const {
+  return align_once(points, initial, map, true, eligible, true);
+}
+
+RegistrationResult VoxelRegistration::align_once(std::span<const sensors::LidarPoint> points,
+                                                const PoseEstimate& initial,
+                                                const SparseVoxelMap& map,
+                                                bool adaptive_neighborhoods,
+                                                std::span<const uint8_t> eligible,
+                                                bool fixed_associations) const {
   RegistrationResult result;
   result.pose = initial;
   const auto predicted = transform_of(initial);
-  if (!predicted) {
+  if (!predicted || (!eligible.empty() && eligible.size() != points.size())) {
     result.failure = RegistrationFailure::InvalidInput;
     return result;
   }
@@ -222,6 +322,9 @@ RegistrationResult VoxelRegistration::align(std::span<const sensors::LidarPoint>
     // Spread a bounded sample over the entire scan, including temporal coverage.
     const auto index = static_cast<size_t>(
         (static_cast<long double>(i) * static_cast<long double>(points.size())) / desired);
+    // Excluding one dynamic return must not resample every remaining query.
+    // Keep the original scan's bounded indices, then apply its evidence mask.
+    if (!eligible.empty() && !eligible[index]) continue;
     const auto& point = points[index];
     const Eigen::Vector3d value(point.x_m, point.y_m, point.z_m);
     if (!value.allFinite()) continue;
@@ -240,15 +343,20 @@ RegistrationResult VoxelRegistration::align(std::span<const sensors::LidarPoint>
   }
 
   auto candidate = *predicted;
+  std::vector<std::optional<Plane>> fixed_planes(fixed_associations ? queries.size() : 0);
   bool converged = false;
   for (size_t iteration = 0; iteration < config_.max_iterations; ++iteration) {
     result.iterations = iteration + 1;
-    const auto system = linearize(queries, candidate, map, config_, lever_arm);
+    const auto system = linearize(queries, candidate, map, config_, lever_arm,
+                                  adaptive_neighborhoods,
+                                  fixed_associations ? &fixed_planes : nullptr, iteration == 0);
     Eigen::SelfAdjointEigenSolver<Matrix6> eigen;
     if (!inspect(system, queries.size(), config_, result, eigen)) return result;
     // The rank test above is performed without a prior or damping term. An IMU
     // prediction must not turn an unobservable plane into six measured axes.
-    const Vector6 mean_gradient = system.gradient / static_cast<double>(system.count);
+    const double normalization = config_.balance_reference_regions
+        ? system.total_weight : double(system.count);
+    const Vector6 mean_gradient = system.gradient / normalization;
     const Vector6 step = -eigen.eigenvectors() *
         (eigen.eigenvectors().transpose() * mean_gradient).cwiseQuotient(eigen.eigenvalues());
     if (!step.allFinite()) {
@@ -258,8 +366,10 @@ RegistrationResult VoxelRegistration::align(std::span<const sensors::LidarPoint>
     const Eigen::Vector3d angular_step = step.head<3>() / lever_arm;
     const Eigen::Vector3d translation_step = step.tail<3>();
     const double angle = angular_step.norm();
+    result.last_rotation_step_rad = angle;
+    result.last_translation_step_m = translation_step.norm();
     if (angle > config_.max_rotation_correction_rad ||
-        translation_step.norm() > config_.max_translation_correction_m) {
+        result.last_translation_step_m > config_.max_translation_correction_m) {
       result.failure = RegistrationFailure::ExcessiveCorrection;
       return result;
     }
@@ -278,7 +388,7 @@ RegistrationResult VoxelRegistration::align(std::span<const sensors::LidarPoint>
       result.failure = RegistrationFailure::ExcessiveCorrection;
       return result;
     }
-    if (translation_step.norm() <= config_.convergence_translation_m &&
+    if (result.last_translation_step_m <= config_.convergence_translation_m &&
         angle <= config_.convergence_rotation_rad) {
       converged = true;
       break;
@@ -289,7 +399,8 @@ RegistrationResult VoxelRegistration::align(std::span<const sensors::LidarPoint>
     return result;
   }
   // Validate at the resulting pose, with freshly associated neighbors.
-  const auto final_system = linearize(queries, candidate, map, config_, lever_arm);
+  const auto final_system = linearize(queries, candidate, map, config_, lever_arm,
+                                      adaptive_neighborhoods);
   Eigen::SelfAdjointEigenSolver<Matrix6> final_eigen;
   if (!inspect(final_system, queries.size(), config_, result, final_eigen)) return result;
   if (!std::isfinite(result.rmse_m) || result.rmse_m > config_.max_rmse_m) {

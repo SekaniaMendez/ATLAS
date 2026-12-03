@@ -2,8 +2,11 @@
 
 ATLAS puede registrar las posiciones del Z1 por la consulta de lectura que usa
 su panel web. Se verificó con un Z1 en modo **Rover**, firmware **V4.2.0.3** y
-firmware GNSS **R4.10Build14208**, conectado por Wi-Fi a la Mac. Esta primera
-etapa recibe y conserva observaciones; todavía no aplica anclas a la nube LiDAR.
+firmware GNSS **R4.10Build14208**, conectado por Wi-Fi a la Mac. El registrador
+recibe y conserva observaciones sin aplicar anclas por defecto. Ya existe un
+[posprocesado de georreferencia](GEOREFERENCE.md) que ajusta rumbo y posición de
+una copia de la nube cuando el montaje, relojes y referencia geodésica están
+verificados y la captura supera sus controles de validación.
 
 ## Conectar y registrar
 
@@ -83,7 +86,7 @@ elipsoidal; no inventa una fecha a partir de un GGA sin fecha.
 ## El GNSS como punto ancla del lienzo
 
 Las observaciones quedan identificadas con el rol `gnss_control_observation`.
-Una vez calibradas, alimentarán una capa de puntos de control: coordenadas,
+Una vez calibradas, alimentan una capa de puntos de control: coordenadas,
 tiempo, calidad y vínculo con una pose del recorrido. Los puntos que describen
 superficies mantienen su función geométrica; el ancla establece restricciones
 sobre dónde está el conjunto de sensores en el mundo real.
@@ -112,8 +115,12 @@ maqueta no son esta calibración medida.
 **Pendiente antes de aplicar anclas:** sincronizar el reloj LiDAR con el tiempo
 GNSS, medir el montaje y confirmar datum/altura/referencia física. El tiempo de
 llegada HTTP no sustituye al instante GNSS; el registrador conserva ambos.
-Por ahora `clock_alignment_verified`, `lever_arm_verified` y
-`georeferenced_lidar` permanecen en falso.
+El registro de adquisición conserva `clock_alignment_verified`,
+`lever_arm_verified` y `georeferenced_lidar` en falso. El posprocesado requiere
+una calibración medida por separado y sólo declara una nube georreferenciada
+en su propio informe cuando el ajuste y las épocas reservadas son válidos.
+Con el Z1 separado del LiDAR todavía no existe un montaje rígido para aplicar
+esas posiciones a la nube.
 
 Una transformación rígida ubica y orienta toda la nube. Corregir su deriva
 interna requiere ajustar la trayectoria con las anclas y reconstruir los puntos
@@ -125,9 +132,11 @@ antiguas de `output/` no contienen un registro GNSS simultáneo.
 ## Pruebas
 
 ```sh
-python3 -m unittest discover -s tests/gnss -v
+build/calibration-venv/bin/python -m unittest discover -s tests/gnss -v
 ```
 
+El entorno indicado incluye NumPy/SciPy para las pruebas del posprocesado;
+el registrador por sí solo sigue usando la biblioteca estándar de Python.
 Las pruebas usan coordenadas sintéticas. Las lecturas reales quedan sólo en
 `build/` u `output/`, excluidos de Git. La adquisición por Wi-Fi y su calidad se
 comprueban con el registro de cada sesión; estas pruebas no certifican todavía

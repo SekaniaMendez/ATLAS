@@ -23,6 +23,7 @@ struct PoseEstimate {
   double qz = 0.0;
   double qw = 1.0;
   TrackingState state = TrackingState::Uninitialized;
+  uint64_t segment_id = 0; // never interpolate across different tracking segments
 };
 
 class ISlamEngine : public atlas::sensors::ISensorDataSink {

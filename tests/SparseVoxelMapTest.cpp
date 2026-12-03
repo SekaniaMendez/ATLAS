@@ -23,6 +23,31 @@ void expect_invalid(Function function) {
   CHECK(threw);
 }
 
+// Compare the optimized block lookup against the public single-cell lookup,
+// including order: registration must see the same neighbors and sample rings.
+void check_neighbor_order(const SparseVoxelMap& map, const VoxelKey& center, uint32_t radius) {
+  const auto neighbors = map.neighbors(center, radius);
+  size_t index = 0;
+  const int64_t r = radius;
+  for (int64_t z = static_cast<int64_t>(center.z) - r; z <= static_cast<int64_t>(center.z) + r; ++z) {
+    if (z < INT32_MIN || z > INT32_MAX) continue;
+    for (int64_t y = static_cast<int64_t>(center.y) - r; y <= static_cast<int64_t>(center.y) + r; ++y) {
+      if (y < INT32_MIN || y > INT32_MAX) continue;
+      for (int64_t x = static_cast<int64_t>(center.x) - r; x <= static_cast<int64_t>(center.x) + r; ++x) {
+        if (x < INT32_MIN || x > INT32_MAX) continue;
+        const VoxelKey key{static_cast<int32_t>(x), static_cast<int32_t>(y), static_cast<int32_t>(z)};
+        if (const auto* voxel = map.find(key)) {
+          CHECK(index < neighbors.size());
+          CHECK(neighbors[index].key == key);
+          CHECK(neighbors[index].voxel == voxel);
+          ++index;
+        }
+      }
+    }
+  }
+  CHECK(index == neighbors.size());
+}
+
 void coordinates_and_blocks() {
   SparseVoxelMap map({.voxel_size_m = 0.125});
   CHECK(map.block_count() == 0);
@@ -62,6 +87,7 @@ void coordinates_and_blocks() {
     CHECK(map.insert(point) == VoxelInsertResult::Inserted);
     CHECK(map.find(key) != nullptr);
     CHECK(!map.neighbors(key).empty()); // must not wrap coordinates
+    for (const auto radius : {0U, 1U, 2U, 8U}) check_neighbor_order(map, key, radius);
   }
 
   SparseVoxelMap adjacent({.voxel_size_m = 1.0});
@@ -173,9 +199,37 @@ void changes_and_recent_samples() {
 
   const auto memory = map.memory_stats();
   CHECK(memory.block_count == 1 && memory.occupied_voxel_count == 1);
-  CHECK(memory.retained_sample_count == 1 && memory.allocated_voxel_slots == 512);
+  CHECK(memory.retained_sample_count == 1 && memory.allocated_voxel_slots == kVoxelBlockSide);
   CHECK(memory.sample_capacity_bytes >= sizeof(MapPoint));
   CHECK(memory.estimated_bytes >= memory.block_storage_bytes + memory.sample_capacity_bytes);
+}
+
+void sparse_rows_and_reclamation() {
+  SparseVoxelMap map({.voxel_size_m = 1.0});
+  const size_t block = SparseVoxelMap::kResidentBlockBytes, row = SparseVoxelMap::kVoxelRowBytes;
+  const VoxelKey first{-8, -8, -8}, adjacent{-7, -8, -8}, other_row{-8, -7, -8};
+  for (const auto& key : {first, adjacent})
+    CHECK(map.insert(map.voxel_center(key)) == VoxelInsertResult::Inserted);
+  CHECK(map.block_storage_bytes() == block + row);
+  auto* retained = map.find(first);
+  CHECK(map.insert(map.voxel_center(other_row)) == VoxelInsertResult::Inserted);
+  CHECK(map.block_storage_bytes() == block + 2 * row);
+  CHECK(map.block_storage_bytes() < kVoxelsPerBlock * sizeof(Voxel));
+  // Unobserved lookups in another row cannot grow a read-only operation.
+  CHECK(!map.find({-1, -1, -1}));
+  CHECK(map.neighbors(first, 8).size() == 3);
+  CHECK(map.memory_stats().block_storage_bytes == block + 2 * row);
+  auto copy = map;
+  CHECK(copy.find(first) != retained);
+  CHECK(copy.erase(first) && copy.find(adjacent));
+  CHECK(copy.block_storage_bytes() == block + 2 * row);
+  CHECK(copy.erase(adjacent) && copy.block_storage_bytes() == block + row);
+  CHECK(map.find(first) == retained && map.find(adjacent));
+  CHECK(map.erase(other_row));
+  CHECK(map.find(first) == retained && map.block_storage_bytes() == block + row);
+  CHECK(map.erase(first) && map.erase(adjacent) && map.block_storage_bytes() == 0);
+  copy.clear();
+  CHECK(copy.memory_stats().allocated_voxel_slots == 0);
 }
 
 void neighborhoods_and_reference_model() {
@@ -222,7 +276,19 @@ void neighborhoods_and_reference_model() {
     const auto neighbors = map.neighbors(center);
     CHECK(neighbors.size() == expected);
     for (const auto& neighbor : neighbors) CHECK(neighbor.voxel == map.find(neighbor.key));
+    check_neighbor_order(map, center, static_cast<uint32_t>(i % 9));
   }
+  // Cover all 27 possible query blocks and cache invalidation after mutations.
+  const VoxelKey center{0, 0, 0}, changed{1, -1, 7};
+  check_neighbor_order(map, center, 8);
+  CHECK(map.insert(map.voxel_center(changed)) == VoxelInsertResult::Inserted);
+  check_neighbor_order(map, center, 8);
+  CHECK(map.erase(changed));
+  check_neighbor_order(map, center, 8);
+  map.clear();
+  check_neighbor_order(map, center, 8);
+  CHECK(map.insert(map.voxel_center(changed)) == VoxelInsertResult::Inserted);
+  check_neighbor_order(map, center, 8);
 }
 
 void selective_erasure() {
@@ -284,6 +350,7 @@ int main() {
     coordinates_and_blocks();
     editable_bounds_and_errors();
     changes_and_recent_samples();
+    sparse_rows_and_reclamation();
     neighborhoods_and_reference_model();
     selective_erasure();
     std::cout << "SparseVoxelMap: coordinate, bounds, change, sample and reference checks passed\n";

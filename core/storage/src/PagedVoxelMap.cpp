@@ -55,7 +55,7 @@ struct WriterLock {
 size_t PagedVoxelMap::block_payload_reservation(size_t samples) {
   // vector capacity growth may round upward. Charge twice the configured
   // capacity and fixed container/index allowance, even for sparsely hit blocks.
-  constexpr size_t base = sizeof(VoxelBlock) + 4096;
+  constexpr size_t base = SparseVoxelMap::kResidentBlockBytes + kVoxelsPerBlock * sizeof(Voxel) + 4096;
   if (samples == 0 || samples > (binary::kMaxRecordBytes - base) / (512 * 2 * sizeof(MapPoint)))
     throw std::invalid_argument("Paged map sample capacity exceeds block limit");
   return base + 512 * 2 * samples * sizeof(MapPoint);

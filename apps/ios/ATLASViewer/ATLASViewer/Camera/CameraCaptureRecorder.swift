@@ -6,8 +6,12 @@ import Foundation
 /// ARKit pose log. Only the JPEG worker retains an ARFrame, at most one at a time.
 final class CameraCaptureRecorder: ObservableObject {
     @Published private(set) var isRecording = false
+    private(set) var streamOnly = false
     @Published private(set) var isFinishing = false
     @Published private(set) var statusText = "Captura de cámara detenida"
+    @Published private(set) var macSessionID: UUID?
+    @Published private(set) var recordingDirectory: String?
+    @Published private(set) var completedSuccessfully = false
 
     private let lock = NSLock()
     private let writer = DispatchQueue(label: "atlas.camera.capture", qos: .utility)
@@ -37,8 +41,18 @@ final class CameraCaptureRecorder: ObservableObject {
         let world_from_camera_row_major: [Float]
     }
 
-    func start(profile: DeviceCalibrationProfile, lens: String) {
-        guard !isRecording && !isFinishing else { return }
+    @discardableResult
+    func start(profile: DeviceCalibrationProfile, lens: String, macSessionID: UUID? = nil, streamOnly: Bool = false) -> Bool {
+        guard !isRecording && !isFinishing else { return false }
+        self.streamOnly = streamOnly
+        if streamOnly {
+            self.macSessionID = macSessionID
+            recordingDirectory = nil
+            completedSuccessfully = false
+            isRecording = true
+            statusText = "Transmitiendo RGB a la Mac"
+            return true
+        }
         do {
             let root = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: true)
@@ -47,7 +61,7 @@ final class CameraCaptureRecorder: ObservableObject {
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
             let profileData = try JSONEncoder().encode(profile)
             try profileData.write(to: target.appendingPathComponent("calibration.json"), options: .atomic)
-            let manifest: [String: Any] = [
+            var manifest: [String: Any] = [
                 "schema_version": 1, "created_unix_s": Date().timeIntervalSince1970,
                 "clock_domain": "ARFrame.timestamp: iPhone monotonic seconds; NOT synchronized to Mac",
                 "image_coordinates": "native unrotated camera image",
@@ -59,6 +73,7 @@ final class CameraCaptureRecorder: ObservableObject {
                 "pose_timestamp": "ARFrame.timestamp * 1e9; capture time, not arrival",
                 "max_pending_poses": Self.maximumPendingPoses
             ]
+            if let macSessionID { manifest["mac_session_id"] = macSessionID.uuidString.lowercased() }
             try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys, .prettyPrinted])
                 .write(to: target.appendingPathComponent("session.json"), options: .atomic)
             let poseURL = target.appendingPathComponent("poses.jsonl")
@@ -73,11 +88,21 @@ final class CameraCaptureRecorder: ObservableObject {
             poseFile = handle; poseAccepted = 0; poseRecorded = 0; pendingPoses = 0
             lastPoseTimestamp = nil; finishing = false; failureMessage = nil
             lock.unlock()
+            self.macSessionID = macSessionID
+            recordingDirectory = "ATLASCaptures/\(target.lastPathComponent)"
+            completedSuccessfully = false
             isRecording = true
             statusText = "Grabando cámara · \(target.lastPathComponent.prefix(8))"
+            return true
         } catch {
             statusText = "No se pudo grabar: \(error.localizedDescription)"
+            return false
         }
+    }
+
+    func recordedCounts() -> (keyframes: Int, poses: Int) {
+        lock.lock(); defer { lock.unlock() }
+        return streamOnly ? (0, 0) : (recorded, poseRecorded)
     }
 
     func submit(_ frame: ARFrame) {
@@ -160,6 +185,14 @@ final class CameraCaptureRecorder: ObservableObject {
     }
 
     func stop() {
+        if streamOnly {
+            if isRecording {
+                completedSuccessfully = true
+                statusText = "Transmisión RGB finalizada"
+                isRecording = false
+            }
+            return
+        }
         lock.lock()
         guard directory != nil, !finishing else { lock.unlock(); return }
         accepting = false; finishing = true
@@ -201,12 +234,14 @@ final class CameraCaptureRecorder: ObservableObject {
                 }
                 DispatchQueue.main.async { [self] in
                     isFinishing = false
+                    completedSuccessfully = !incomplete
                     statusText = incomplete ? "Captura incompleta: \(errorText ?? "faltan poses")"
                         : "\(count) imágenes · \(poses) poses · Archivos → ATLAS Viewer"
                 }
             } catch {
                 DispatchQueue.main.async { [self] in
                     isFinishing = false; statusText = "Captura incompleta: \(error.localizedDescription)"
+                    completedSuccessfully = false
                 }
             }
         }

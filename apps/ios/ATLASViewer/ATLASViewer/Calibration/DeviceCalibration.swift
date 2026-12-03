@@ -69,17 +69,23 @@ final class CalibrationStore: ObservableObject {
     private static let selectionKey = "atlas.cameraCalibration.profile"
 
     private static func loadProfiles(bundle: Bundle) -> [DeviceCalibrationProfile] {
-        guard let url = bundle.url(
-            forResource: "iphone-mid360-calibrations",
-            withExtension: "json"
-        ), let data = try? Data(contentsOf: url) else { return [] }
-
+        let base = "iphone-mid360-calibrations"
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let catalog = try? decoder.decode(DeviceCalibrationCatalog.self, from: data),
-              catalog.schemaVersion == 1
-        else { return [] }
-        return catalog.profiles.filter { $0.lidarToCamera.isValid }
+        func decode(_ url: URL) -> [DeviceCalibrationProfile] {
+            guard let data = try? Data(contentsOf: url),
+                  let catalog = try? decoder.decode(DeviceCalibrationCatalog.self, from: data),
+                  catalog.schemaVersion == 1 else { return [] }
+            return catalog.profiles.filter { $0.lidarToCamera.isValid }
+        }
+        guard let primary = bundle.url(forResource: base, withExtension: "json") else { return [] }
+        let defaults = decode(primary)
+        guard !defaults.isEmpty else { return [] }
+        // Each additional catalog keeps its own hash in recorded RGB sessions.
+        let additional = (bundle.urls(forResourcesWithExtension: "json", subdirectory: nil) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix(base + "-") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return defaults + additional.flatMap(decode)
     }
 
     private static func hardwareIdentifier() -> String {

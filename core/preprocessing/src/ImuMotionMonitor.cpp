@@ -27,37 +27,61 @@ std::vector<atlas::sensors::SensorWarning> ImuMotionMonitor::inspect(
   const auto now = std::chrono::steady_clock::now();
 
   if (finite_acceleration(sample)) {
-    if (state.has_acceleration && sample.timestamp.nanoseconds > state.previous_timestamp_ns) {
-      constexpr double kNanosecondsToSeconds = 1.0e-9;
+    const uint64_t timestamp_ns = sample.timestamp.nanoseconds;
+    const bool continuous = state.has_acceleration &&
+        sample.timestamp.source == state.acceleration_clock &&
+        timestamp_ns > state.previous_timestamp_ns &&
+        timestamp_ns - state.previous_timestamp_ns >= 100'000 &&
+        timestamp_ns - state.previous_timestamp_ns <= 100'000'000;
+    if (!continuous) {
+      state.acceleration_started_ns = timestamp_ns;
+      state.filtered_accel_x = sample.accel_x_m_s2;
+      state.filtered_accel_y = sample.accel_y_m_s2;
+      state.filtered_accel_z = sample.accel_z_m_s2;
+      state.high_jerk_seconds = 0.0;
+    } else {
       const double elapsed_seconds =
-          static_cast<double>(sample.timestamp.nanoseconds - state.previous_timestamp_ns) *
-          kNanosecondsToSeconds;
-      if (elapsed_seconds >= 0.0001 && elapsed_seconds <= 0.5) {
-        const float delta_x = sample.accel_x_m_s2 - state.previous_accel_x;
-        const float delta_y = sample.accel_y_m_s2 - state.previous_accel_y;
-        const float delta_z = sample.accel_z_m_s2 - state.previous_accel_z;
-        const float acceleration_delta =
-            std::sqrt(delta_x * delta_x + delta_y * delta_y + delta_z * delta_z);
-        const float jerk = acceleration_delta / static_cast<float>(elapsed_seconds);
-        if (jerk > config_.abrupt_jerk_threshold_m_s3 &&
+          static_cast<double>(timestamp_ns - state.previous_timestamp_ns) * 1.0e-9;
+      // Differentiating raw 200 Hz accelerometer noise makes a resting MID-360
+      // exceed the warning threshold continuously. Filter only this advisory
+      // signal; the original IMU sample is still forwarded unchanged to SLAM.
+      constexpr double kSmoothingSeconds = 0.05;
+      constexpr double kConfirmationSeconds = 0.02;
+      constexpr uint64_t kWarmupNs = 100'000'000;
+      const double alpha = -std::expm1(-elapsed_seconds / kSmoothingSeconds);
+      const double delta_x = alpha * (sample.accel_x_m_s2 - state.filtered_accel_x);
+      const double delta_y = alpha * (sample.accel_y_m_s2 - state.filtered_accel_y);
+      const double delta_z = alpha * (sample.accel_z_m_s2 - state.filtered_accel_z);
+      state.filtered_accel_x += delta_x;
+      state.filtered_accel_y += delta_y;
+      state.filtered_accel_z += delta_z;
+      const double jerk = std::sqrt(delta_x * delta_x + delta_y * delta_y + delta_z * delta_z) /
+                          elapsed_seconds;
+      if (timestamp_ns - state.acceleration_started_ns >= kWarmupNs &&
+          jerk > config_.abrupt_jerk_threshold_m_s3) {
+        state.high_jerk_seconds += elapsed_seconds;
+        if (state.high_jerk_seconds >= kConfirmationSeconds &&
             cooldown_elapsed(state.last_acceleration_warning, now)) {
           warnings.push_back({
               .sensor_id = sample.sensor_id,
               .timestamp = sample.timestamp,
               .code = atlas::sensors::SensorWarningCode::AbruptAcceleration,
               .severity = atlas::sensors::SensorWarningSeverity::Caution,
-              .measured_value = jerk,
+              .measured_value = static_cast<float>(jerk),
               .threshold = config_.abrupt_jerk_threshold_m_s3,
           });
           state.last_acceleration_warning = now;
         }
+      } else {
+        state.high_jerk_seconds = 0.0;
       }
     }
     state.has_acceleration = true;
-    state.previous_timestamp_ns = sample.timestamp.nanoseconds;
-    state.previous_accel_x = sample.accel_x_m_s2;
-    state.previous_accel_y = sample.accel_y_m_s2;
-    state.previous_accel_z = sample.accel_z_m_s2;
+    state.previous_timestamp_ns = timestamp_ns;
+    state.acceleration_clock = sample.timestamp.source;
+  } else {
+    state.has_acceleration = false;
+    state.high_jerk_seconds = 0.0;
   }
 
   const float rotation_speed = angular_speed(sample);
