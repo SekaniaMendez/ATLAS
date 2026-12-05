@@ -49,7 +49,14 @@ add_subdirectory(core)
 if(ATLAS_ENABLE_LIVOX)
   # Build only the vendor SDK core library (avoid building the upstream samples).
   # This keeps ATLAS builds faster and cleaner.
-  add_subdirectory(third_party/Livox-SDK2/sdk_core)
+  function(atlas_add_livox_sdk)
+    # The pinned SDK declares CMake 3.0; CMake 4 requires at least 3.5 policies.
+    if(NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM OR CMAKE_POLICY_VERSION_MINIMUM VERSION_LESS 3.5)
+      set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+    endif()
+    add_subdirectory(third_party/Livox-SDK2/sdk_core)
+  endfunction()
+  atlas_add_livox_sdk()
 
   # Livox-SDK2 is a vendor dependency and currently enables -Werror internally.
   # On AppleClang/Clang this can break the build due to third-party warnings

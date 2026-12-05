@@ -1,0 +1,431 @@
+{
+  "schema_version": 1,
+  "classes": [
+    "other",
+    "wall",
+    "floor"
+  ],
+  "feature_names": [
+    "abs_nz",
+    "log1p_area_m2",
+    "log1p_support_count",
+    "rmse_m",
+    "log1p_extent_major_m",
+    "log1p_extent_minor_m",
+    "vertical_extent_m",
+    "relative_height",
+    "scene_vertical_span_m",
+    "wall_above_m",
+    "wall_below_m",
+    "gravity_aligned"
+  ],
+  "status": "provisional_geometric_bootstrap",
+  "human_labeled_patches": 0,
+  "trained_on_holdout": false,
+  "normalization_fit_on_holdout": false,
+  "independent_semantic_validation": false,
+  "unseen_location_validation": false,
+  "metrics_meaning": "Agreement with declared reference labels; pseudo-label agreement is NOT object-recognition accuracy.",
+  "same_location_risk": "Capture identities differ, but physical location identity is unverified; same room may appear in both splits.",
+  "training": {
+    "samples": 128,
+    "agreement": 1.0,
+    "confusion_rows_reference_columns_prediction": [
+      [
+        82,
+        0,
+        0
+      ],
+      [
+        0,
+        42,
+        0
+      ],
+      [
+        0,
+        0,
+        4
+      ]
+    ],
+    "reference_class_counts": {
+      "other": 82,
+      "wall": 42,
+      "floor": 4
+    },
+    "per_class_recall": {
+      "other": 1.0,
+      "wall": 1.0,
+      "floor": 1.0
+    },
+    "macro_recall_present_classes": 1.0,
+    "mean_negative_log_likelihood": 0.01285686017124065
+  },
+  "heldout": {
+    "samples": 42,
+    "agreement": 0.8809523809523809,
+    "confusion_rows_reference_columns_prediction": [
+      [
+        19,
+        2,
+        2
+      ],
+      [
+        1,
+        9,
+        0
+      ],
+      [
+        0,
+        0,
+        9
+      ]
+    ],
+    "reference_class_counts": {
+      "other": 23,
+      "wall": 10,
+      "floor": 9
+    },
+    "per_class_recall": {
+      "other": 0.8260869565217391,
+      "wall": 0.9,
+      "floor": 1.0
+    },
+    "macro_recall_present_classes": 0.908695652173913,
+    "mean_negative_log_likelihood": 0.26221760307032455
+  },
+  "train_capture_ids": [
+    "20261028-172542",
+    "20261028-172733",
+    "20261101-212056-3351twxh"
+  ],
+  "holdout_capture_ids": [
+    "lidar-gnss-zTNBQj"
+  ],
+  "train_source_sha256": [
+    "67040ab9c74bba2c89fbd8da712fc64d95ce7487b991e3102d49e9c9a9a39e89",
+    "74b086caf906b02b04e3a4925439823d569a0c40b5d135a2b191130507c0ec5c",
+    "7df16fba20a5b523471b2d225f4d4f27564ca8af3c6abd62d0675c2eae951d35"
+  ],
+  "holdout_source_sha256": [
+    "4257bf0e6de799b93a2fd406f94f20e19dc82474ca5a7aaf9cec8caddc4d46de"
+  ],
+  "captures": [
+    {
+      "capture_id": "20261028-172542",
+      "source_path": "output/20261028-172542/mapa.ply",
+      "source_sha256": "7df16fba20a5b523471b2d225f4d4f27564ca8af3c6abd62d0675c2eae951d35",
+      "canonical_xyz_sha256": "3c07af07a7acbb91c5bf869c6eccda9e71772d95e8e358e681d786c551f4fd1c",
+      "source_point_count": 61571,
+      "extraction_point_count": 37756,
+      "session_sha256": null,
+      "gravity_aligned": true,
+      "annotations": {
+        "available": true,
+        "revision": 0,
+        "annotations_sha256": "6dddf7d6188cdc0e1cfae0482b0999b906959b00498646aaaf67fdabd0ce6fc9",
+        "manifest_sha256": "d1dcbd1b3f701df65a588ee7cb1545acef7cd43644118365a45adf40e9310f92",
+        "points_sha256": "aa552e26868d071254607db48e101e0662d968ba419a20e6841a619d5b07964c",
+        "reviewed_groups": 0,
+        "ignored_groups": 0
+      },
+      "extraction_config": {
+        "distance_threshold_m": 0.035,
+        "normal_radius_m": 0.25,
+        "normal_max_neighbors": 30,
+        "normal_angle_degrees": 25.0,
+        "ransac_iterations": 700,
+        "max_plane_hypotheses": 48,
+        "min_support_points": 60,
+        "min_area_m2": 0.08,
+        "min_extent_m": 0.2,
+        "connectivity_radius_m": 0.2,
+        "mesh_sample_grid_m": 0.08,
+        "mesh_max_edge_m": 0.25,
+        "mesh_max_circumradius_m": 0.15,
+        "contour_tolerance_m": 0.015,
+        "orientation_angle_degrees": 12.0,
+        "max_patches": 120,
+        "random_seed": 7
+      },
+      "ignored_patches_excluded": 0,
+      "partially_reviewed_patches_excluded": 0,
+      "elapsed_s": 1.0299349169945344
+    },
+    {
+      "capture_id": "20261028-172733",
+      "source_path": "output/20261028-172733/mapa.ply",
+      "source_sha256": "74b086caf906b02b04e3a4925439823d569a0c40b5d135a2b191130507c0ec5c",
+      "canonical_xyz_sha256": "3e95b50ff379f7de9ef52adffb51a36527b51ead13e6d45a2ace86851fc5f627",
+      "source_point_count": 24184,
+      "extraction_point_count": 13401,
+      "session_sha256": null,
+      "gravity_aligned": true,
+      "annotations": {
+        "available": true,
+        "revision": 0,
+        "annotations_sha256": "b7f9fda46f42b3dfdda8908fcb7092be1d04066e009ce122dc3f214d9f766be7",
+        "manifest_sha256": "399b1f2b1a08c80ac8c50a106228da4c8e5a35288bb0f041d8c128ca3d22d130",
+        "points_sha256": "906461fc3c85e896380a31a4472625869677b6b713303980fc672736e7d4a265",
+        "reviewed_groups": 0,
+        "ignored_groups": 0
+      },
+      "extraction_config": {
+        "distance_threshold_m": 0.035,
+        "normal_radius_m": 0.25,
+        "normal_max_neighbors": 30,
+        "normal_angle_degrees": 25.0,
+        "ransac_iterations": 700,
+        "max_plane_hypotheses": 48,
+        "min_support_points": 60,
+        "min_area_m2": 0.08,
+        "min_extent_m": 0.2,
+        "connectivity_radius_m": 0.2,
+        "mesh_sample_grid_m": 0.08,
+        "mesh_max_edge_m": 0.25,
+        "mesh_max_circumradius_m": 0.15,
+        "contour_tolerance_m": 0.015,
+        "orientation_angle_degrees": 12.0,
+        "max_patches": 120,
+        "random_seed": 7
+      },
+      "ignored_patches_excluded": 0,
+      "partially_reviewed_patches_excluded": 0,
+      "elapsed_s": 0.3238558749726508
+    },
+    {
+      "capture_id": "lidar-gnss-zTNBQj",
+      "source_path": "output/lidar-gnss-zTNBQj/mediciones.ply",
+      "source_sha256": "4257bf0e6de799b93a2fd406f94f20e19dc82474ca5a7aaf9cec8caddc4d46de",
+      "canonical_xyz_sha256": "936f6c74c4d0bbe977a092435d27368c48635184fa0c144268ea1b0b77487743",
+      "source_point_count": 183052,
+      "extraction_point_count": 105316,
+      "session_sha256": "a461315a876de5acb03fa5222fb2a7536533f4d37feb5a26a4878bc14b315d8f",
+      "gravity_aligned": true,
+      "annotations": {
+        "available": true,
+        "revision": 0,
+        "annotations_sha256": "92800e703bd21ac936c4bac86d640090ce127037e0d73e139c25abc851b49b02",
+        "manifest_sha256": "d8b9595afa59c1e04f2476de9a79bd8d79e7a0bafd65eede03afc7763d6793d7",
+        "points_sha256": "a2eb47900ce3607fedd85ce88c4498a16bfa3b4a1d771af63992f0e380ff2c32",
+        "reviewed_groups": 0,
+        "ignored_groups": 0
+      },
+      "extraction_config": {
+        "distance_threshold_m": 0.035,
+        "normal_radius_m": 0.25,
+        "normal_max_neighbors": 30,
+        "normal_angle_degrees": 25.0,
+        "ransac_iterations": 700,
+        "max_plane_hypotheses": 48,
+        "min_support_points": 60,
+        "min_area_m2": 0.08,
+        "min_extent_m": 0.2,
+        "connectivity_radius_m": 0.2,
+        "mesh_sample_grid_m": 0.08,
+        "mesh_max_edge_m": 0.25,
+        "mesh_max_circumradius_m": 0.15,
+        "contour_tolerance_m": 0.015,
+        "orientation_angle_degrees": 12.0,
+        "max_patches": 120,
+        "random_seed": 7
+      },
+      "ignored_patches_excluded": 0,
+      "partially_reviewed_patches_excluded": 0,
+      "elapsed_s": 1.7601350830227602
+    },
+    {
+      "capture_id": "20261101-212056-3351twxh",
+      "source_path": "output/fusion/20261101-212056-3351twxh/lidar/mediciones.ply",
+      "source_sha256": "67040ab9c74bba2c89fbd8da712fc64d95ce7487b991e3102d49e9c9a9a39e89",
+      "canonical_xyz_sha256": "d8a29e62f99f7d136a9aa21c1d1889efb7bee98251a5a3683bd30163a3186d66",
+      "source_point_count": 207014,
+      "extraction_point_count": 124616,
+      "session_sha256": "6aa51ce0270989f046e164d4069d3e22108dd57f669c9bbe6b1bb919589b21d6",
+      "gravity_aligned": true,
+      "annotations": {
+        "available": false,
+        "reviewed_groups": 0
+      },
+      "extraction_config": {
+        "distance_threshold_m": 0.035,
+        "normal_radius_m": 0.25,
+        "normal_max_neighbors": 30,
+        "normal_angle_degrees": 25.0,
+        "ransac_iterations": 700,
+        "max_plane_hypotheses": 48,
+        "min_support_points": 60,
+        "min_area_m2": 0.08,
+        "min_extent_m": 0.2,
+        "connectivity_radius_m": 0.2,
+        "mesh_sample_grid_m": 0.08,
+        "mesh_max_edge_m": 0.25,
+        "mesh_max_circumradius_m": 0.15,
+        "contour_tolerance_m": 0.015,
+        "orientation_angle_degrees": 12.0,
+        "max_patches": 120,
+        "random_seed": 7
+      },
+      "ignored_patches_excluded": 0,
+      "partially_reviewed_patches_excluded": 0,
+      "elapsed_s": 2.34733087499626
+    }
+  ],
+  "implementation_sha256": {
+    "tools/learning/train_structural.py": "7ca6553d4355817ce13d97a36743b4f482b6af61e48ccf6831f596d9d9c1212d",
+    "tools/learning/structural_model.py": "5646ce9a533ed6e6f2180c81f640d7eb7407112da43905a7dca7b844c5b97edd",
+    "tools/structure/plane_geometry.py": "c6a3e65f5060b5496b246956cc02c013fb4a3aba8fc50fb220b051595b0aec15"
+  },
+  "leave_one_capture_out": {
+    "hyperparameters_fixed": true,
+    "used_for_model_selection": false,
+    "folds": [
+      {
+        "holdout_capture": "20261028-172542",
+        "metrics": {
+          "samples": 30,
+          "agreement": 0.8333333333333334,
+          "confusion_rows_reference_columns_prediction": [
+            [
+              13,
+              2,
+              0
+            ],
+            [
+              3,
+              11,
+              0
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ],
+          "reference_class_counts": {
+            "other": 15,
+            "wall": 14,
+            "floor": 1
+          },
+          "per_class_recall": {
+            "other": 0.8666666666666667,
+            "wall": 0.7857142857142857,
+            "floor": 1.0
+          },
+          "macro_recall_present_classes": 0.8841269841269841,
+          "mean_negative_log_likelihood": 0.3566336568782814
+        }
+      },
+      {
+        "holdout_capture": "20261028-172733",
+        "metrics": {
+          "samples": 17,
+          "agreement": 1.0,
+          "confusion_rows_reference_columns_prediction": [
+            [
+              11,
+              0,
+              0
+            ],
+            [
+              0,
+              6,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "reference_class_counts": {
+            "other": 11,
+            "wall": 6,
+            "floor": 0
+          },
+          "per_class_recall": {
+            "other": 1.0,
+            "wall": 1.0,
+            "floor": 0.0
+          },
+          "macro_recall_present_classes": 1.0,
+          "mean_negative_log_likelihood": 0.029315397993630643
+        }
+      },
+      {
+        "holdout_capture": "lidar-gnss-zTNBQj",
+        "metrics": {
+          "samples": 42,
+          "agreement": 0.8809523809523809,
+          "confusion_rows_reference_columns_prediction": [
+            [
+              19,
+              2,
+              2
+            ],
+            [
+              1,
+              9,
+              0
+            ],
+            [
+              0,
+              0,
+              9
+            ]
+          ],
+          "reference_class_counts": {
+            "other": 23,
+            "wall": 10,
+            "floor": 9
+          },
+          "per_class_recall": {
+            "other": 0.8260869565217391,
+            "wall": 0.9,
+            "floor": 1.0
+          },
+          "macro_recall_present_classes": 0.908695652173913,
+          "mean_negative_log_likelihood": 0.26221760307032455
+        }
+      },
+      {
+        "holdout_capture": "20261101-212056-3351twxh",
+        "metrics": {
+          "samples": 81,
+          "agreement": 0.7777777777777778,
+          "confusion_rows_reference_columns_prediction": [
+            [
+              44,
+              10,
+              2
+            ],
+            [
+              4,
+              18,
+              0
+            ],
+            [
+              2,
+              0,
+              1
+            ]
+          ],
+          "reference_class_counts": {
+            "other": 56,
+            "wall": 22,
+            "floor": 3
+          },
+          "per_class_recall": {
+            "other": 0.7857142857142857,
+            "wall": 0.8181818181818182,
+            "floor": 0.3333333333333333
+          },
+          "macro_recall_present_classes": 0.6457431457431457,
+          "mean_negative_log_likelihood": 0.6367360777172113
+        }
+      }
+    ]
+  },
+  "model_sha256": "197906a1154728b3fe941fb0b7112e0d77e8f97666bdb8e327ebc10cfc9a017d",
+  "header_sha256": "6efead55e620b6f4d77a3cd6b942d7b08f51f05ffc7fea5fbf039c06d4466262",
+  "samples_sha256": "13e90794340bf988cfabd54a04dc58abcbb24440828f8fbb4b0defb48a4e29e0"
+}

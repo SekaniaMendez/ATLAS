@@ -1,0 +1,53 @@
+{
+  "schema": "atlas_independent_controls_v1",
+  "frames": [
+    {
+      "id": "ref_001",
+      "origin_m": [
+        0,
+        0,
+        0
+      ],
+      "axes_columns": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "wall_normal": [
+        1,
+        0,
+        0
+      ],
+      "wall_offset_m": 0,
+      "physical_reference_identified": false,
+      "local_only": true
+    }
+  ],
+  "measurements": [
+    {
+      "id": "check_001",
+      "type": "point_to_reference",
+      "reference_frame_id": "ref_001",
+      "metric": "distance_to_origin",
+      "point": {
+        "coordinate_frame": "map",
+        "xyz_m": null
+      },
+      "measured_distance_m": null,
+      "tolerance_m": 0.02,
+      "note": "Replace point/reference with identified physical features and enter an independent tape/laser measurement. No value is fabricated."
+    }
+  ]
+}

@@ -10,8 +10,55 @@
         "translation_m": [0.075, -0.025, -0.031],
         "rotation_matrix_row_major": [0, 0, -1, 0, -1, 0, -1, 0, 0]
       },
+      "camera_lens": "wide",
       "verified": false,
       "notes": "MID360 vertical: semiesfera +Z hacia la parte superior del iPhone, conector hacia la pantalla y +X hacia la cámara trasera. Debe refinarse con overlay RGB."
+    },
+    {
+      "id": "iphone14pro-mid360-wine-20261031-preview-v1",
+      "display_name": "iPhone 14 Pro · RGB provisional",
+      "device_identifiers": [
+        "iPhone15,2"
+      ],
+      "dimensions_mm": {
+        "height": 147.5,
+        "width": 71.5,
+        "thickness": 7.85
+      },
+      "lidar_to_camera": {
+        "translation_m": [
+          0.06679231346839466,
+          -0.028972121549823093,
+          -0.038027001953039895
+        ],
+        "rotation_matrix_row_major": [
+          0.019811386082455938,
+          0.00042575632874690926,
+          -0.9998036445787946,
+          0.005229026199384343,
+          0.9999861883891784,
+          0.0005294486653531641,
+          0.9997900610960775,
+          -0.00523848856366262,
+          0.019808886164303853
+        ]
+      },
+      "camera_lens": "wide",
+      "verified": false,
+      "notes": "Vista provisional del montaje actual, sólo con iPhone y LiDAR inmóviles entre sí. Error mediano de ajuste: 4,6 px; validación insuficiente y relojes sin sincronizar. Permite revisar la superposición local con el conjunto quieto; no habilita el color del mapa ni el filtro de movimiento. Repetir la calibración si cambia el montaje.",
+      "preview_provenance": {
+        "kind": "all_training_model_fit_not_validated",
+        "source_path": "output/calibration/20261031-wine-box-campaign-01/cuboid_projection_diagnostic_02_04_07_unverified.json",
+        "source_sha256": "5343421a82affa54e778309f9d7f76d4a1f39b6cb3c1256ffcbc455f2be1c9b7",
+        "training_views": [
+          2,
+          4,
+          7
+        ],
+        "training_consensus_passed": false,
+        "clock_alignment_verified": false,
+        "coordinate_conversion": "OpenCV to ARKit: diag(1,-1,-1) applied to rotation and translation"
+      }
     },
     {
       "id": "iphone14promax-mid360-upright-v0",
@@ -22,6 +69,7 @@
         "translation_m": [0.075, -0.028, -0.031],
         "rotation_matrix_row_major": [0, 0, -1, 0, -1, 0, -1, 0, 0]
       },
+      "camera_lens": "wide",
       "verified": false,
       "notes": "Semilla para un armazón equivalente; medir la posición real del MID360."
     },
@@ -34,6 +82,7 @@
         "translation_m": [0.075, -0.025, -0.031],
         "rotation_matrix_row_major": [0, 0, -1, 0, -1, 0, -1, 0, 0]
       },
+      "camera_lens": "wide",
       "verified": false,
       "notes": "Semilla para un armazón equivalente; medir la posición real del MID360."
     },
@@ -46,6 +95,7 @@
         "translation_m": [0.075, -0.028, -0.031],
         "rotation_matrix_row_major": [0, 0, -1, 0, -1, 0, -1, 0, 0]
       },
+      "camera_lens": "wide",
       "verified": false,
       "notes": "Semilla para un armazón equivalente; medir la posición real del MID360."
     },
@@ -58,6 +108,7 @@
         "translation_m": [0.075, -0.025, -0.031],
         "rotation_matrix_row_major": [0, 0, -1, 0, -1, 0, -1, 0, 0]
       },
+      "camera_lens": "wide",
       "verified": false,
       "notes": "Semilla para un armazón equivalente; medir la posición real del MID360."
     },
@@ -70,6 +121,7 @@
         "translation_m": [0.075, -0.028, -0.031],
         "rotation_matrix_row_major": [0, 0, -1, 0, -1, 0, -1, 0, 0]
       },
+      "camera_lens": "wide",
       "verified": false,
       "notes": "Semilla para un armazón equivalente; medir la posición real del MID360."
     },
@@ -82,6 +134,7 @@
         "translation_m": [0.075, 0, -0.031],
         "rotation_matrix_row_major": [0, 0, -1, 0, -1, 0, -1, 0, 0]
       },
+      "camera_lens": "wide",
       "verified": false,
       "notes": "Plantilla para agregar un modelo nuevo; completar dimensiones y calibrar los seis grados de libertad."
     }
