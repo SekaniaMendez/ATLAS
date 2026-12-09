@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from capture_diagnostics import lidar_failure_line, read_slam_failure
 
 
 def announce(message):
@@ -47,6 +48,7 @@ class InterruptRelay:
         self.forwarded = False
         self.cancel_before_start = False
         self.previous = {}
+        self.lidar_failure = None
 
     def __enter__(self):
         signals = [signal.SIGINT, signal.SIGTERM]
@@ -75,16 +77,24 @@ class InterruptRelay:
             except ProcessLookupError:
                 pass
 
-    def run(self, command, cwd, env=None):
+    def run(self, command, cwd, env=None, watch_lidar_errors=False):
         if self.cancel_before_start:
             raise InterruptedError("Sesión interrumpida antes de iniciar el siguiente proceso")
         self.forwarded = False
-        self.child = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True)
+        self.child = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
+                                      stderr=subprocess.PIPE if watch_lidar_errors else None)
         # A signal can arrive between the preflight check and Popen returning.
         if self.cancel_before_start:
             self.cancel_before_start = False
             self.interrupt(signal.SIGINT, None)
         try:
+            if watch_lidar_errors:
+                with self.child.stderr:
+                    for line in self.child.stderr:
+                        if self.lidar_failure is None:
+                            self.lidar_failure = lidar_failure_line(line.decode("utf-8", errors="replace"))
+                        sys.stderr.buffer.write(line)
+                        sys.stderr.buffer.flush()
             return exit_status(self.child.wait())
         finally:
             self.child = None
@@ -114,7 +124,7 @@ def geometry_ready(directory, source_sha256):
             quality.get("source_sha256") == source_sha256)
 
 
-def run_session(root, keep_source=False):
+def run_session(root, keep_source=False, live_loop_closure=True):
     root = Path(root).resolve()
     paths = checked_paths(root)
     output_root = root / "output"
@@ -126,12 +136,15 @@ def run_session(root, keep_source=False):
     geometry = session / "geometria"
     status_path = session / "session.json"
     command = [str(paths["probe"]), str(paths["config"]), "--slam",
+               "--record", str(session / "raw"),
                "--ply", str(source), "--trajectory", str(trajectory),
                "--session-report", str(metadata)]
+    command.append("--live-loop-closure" if live_loop_closure else "--no-live-loop-closure")
     if keep_source:
         command += ["--map", str(session / "mapa")]
     status = {"schema_version": 1, "state": "capturing", "keep_source": keep_source,
               "capture_command": command, "source_ply": str(source),
+              "raw_directory": str(session / "raw"), "raw_sources_preserved": True,
               "source_deleted": False, "probe_exit": None, "analyzer_exit": None}
     write_status(status_path, status)
     announce(f"\nSesión: {session}")
@@ -139,7 +152,10 @@ def run_session(root, keep_source=False):
     announce("Ctrl+C termina la captura y comienza la creación de geometría. Espera a que finalice.")
     with InterruptRelay() as relay:
         try:
-            status["probe_exit"] = relay.run(command, root)
+            status["probe_exit"] = relay.run(command, root, watch_lidar_errors=True)
+            cause = relay.lidar_failure or read_slam_failure(metadata)
+            if status["probe_exit"] or cause:
+                raise RuntimeError(cause or f"El proceso LiDAR terminó con código {status['probe_exit']}.")
             status["state"] = "capture_finished"
             write_status(status_path, status)
             if not source.is_file() or source.is_symlink() or source.stat().st_size == 0:
@@ -199,9 +215,13 @@ def main():
     parser = argparse.ArgumentParser(description="Captura SLAM y exporta geometría al terminar con Ctrl+C.")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--keep-source", action="store_true", help="Conserva también PLY y archivo de voxels.")
+    parser.add_argument("--live-loop-closure", dest="live_loop_closure", action="store_true", default=True,
+                        help="Corrige la pose al verificar una revisita a una referencia estructural (predeterminado).")
+    parser.add_argument("--no-live-loop-closure", dest="live_loop_closure", action="store_false",
+                        help="Desactiva las correcciones por revisita y mantiene la guía de referencias.")
     args = parser.parse_args()
     try:
-        return run_session(args.root, args.keep_source)
+        return run_session(args.root, args.keep_source, args.live_loop_closure)
     except (OSError, RuntimeError) as error:
         print(f"ATLAS: {error}", file=sys.stderr)
         return 1

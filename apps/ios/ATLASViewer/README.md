@@ -4,6 +4,14 @@ Native SwiftUI + Metal viewer for point clouds processed by ATLAS on the Mac.
 The app discovers the Mac with Bonjour (`_atlas._tcp`) and also supports a
 manual IPv4 address. The binary TCP stream uses port `47777`.
 
+With `./startFusion.sh --sectores-foto` running on the Mac, tap **Malla** on
+the recording iPhone to inspect the latest textured sectors. The tab uses the
+connected Mac's HTTP viewer on port `47778` while the recording remains in
+the foreground. A second iPad can open `http://MAC_ADDRESS:47778/` directly
+in Safari to observe the same survey. Use Safari on that second device because
+opening ATLAS Viewer there would also attempt a connection to the capture TCP
+server, which accepts a single client.
+
 For sensor-frame LiDAR on a physical iPhone, enabling the camera in Settings
 starts ARKit and offers provisional camera RGB or a calibration overlay using the selected rigid
 LiDAR-to-camera profile. SLAM maps use an orbital view on both iPhone and
@@ -131,21 +139,22 @@ The current mount convention places the MID360 optical hemisphere (`+Z`) toward
 the top of the iPhone, its connector toward the screen, and Livox `+X` toward
 the rear-camera viewing direction. The GPU frustum test keeps only points in
 front of the camera and inside the current ARKit image bounds.
-The current RGB is a live overlay, so motion can expose timing error between
-the Ethernet LiDAR frame and the latest camera frame. Persistent RGB maps will
-require synchronized camera keyframes and SLAM poses on the Mac.
+The calibration overlay uses the latest camera frame. For persistent RGB maps,
+`./startFusion.sh` streams camera images to the Mac during the scan. At shutdown,
+the Mac sends a compact PLY with observed colors to the iPhone. Open it under
+**Mapa → Ajustes → Abrir mapa RGB guardado**.
 
 ## Record camera keyframes
 
-Tap **Grabar cámara**, then **Detener captura** and wait for completion. Native
+For a manual recording, tap **Grabar fotos y poses**, then **Detener grabación**. Native
 JPEG keyframes (up to 5 fps, one image in flight), ARKit timestamps/intrinsics/
 local poses, tracking status and the selected calibration profile are saved under
 Files → On My iPhone → ATLAS Viewer → ATLASCaptures. Lens/profile changes are
 disabled during capture. Pausing/restarting ARKit ends the capture session.
 
-Copy the whole folder alongside the Mac raw recording. These are separate clock
-domains: images are not yet sent to the Mac or automatically synchronized/fused
-with LiDAR. A complete camera capture has `complete.json`. See
+Use `./startFusion.sh --save-camera-originals` for a joint RGB scan that also
+keeps the original images and pose log. The supervisor copies them to the Mac
+after recording. A complete camera recording has `complete.json`. See
 [capture and synchronization](../../../docs/CAPTURE_AND_SYNCHRONIZATION.md).
 
 ## Stream format (version 1)
@@ -258,3 +267,19 @@ Confiar** y permitir el acceso a la red local.
 Consulta [Etiquetado semántico](../../../docs/SEMANTIC_LABELING.md) para revisión,
 exportación, límites de los grupos y conservación de futuras capturas con
 `./startAtlas.sh --keep-source`.
+
+## ONE X2 desde el iPhone o el iPad Air
+
+En **Mapa → ONE X2 → Buscar ONE X2**, concede permiso de Bluetooth y selecciona la cámara por su nombre. Mantén el iPhone o el iPad en la red Wi-Fi de ATLAS. Para el levantamiento selecciona video 360° estándar en la cámara, inserta una microSD y pulsa **Iniciar grabación** en ATLAS Viewer. Espera a que aparezca **Grabando** antes de caminar. Puedes volver al mapa durante la toma. Al terminar, entra de nuevo en **ONE X2** y pulsa **Detener grabación**. El visor comprueba el estado consultando la cámara. Si pierdes la conexión, revisa su pantalla antes de repetir el comando.
+
+En una compilación sin el SDK puedes buscar la cámara y hacer el mismo recorrido iniciando y deteniendo el video con su botón físico. La grabación de la microSD y el levantamiento LiDAR son independientes. Conserva los videos originales con la carpeta del levantamiento para su asociación posterior. Esta primera integración controla video por Bluetooth y deja la calibración para otra etapa.
+
+### Habilitar el control en una compilación de dispositivo
+
+La búsqueda usa CoreBluetooth. Para habilitar los comandos se necesita el módulo Bluetooth de la distribución oficial del SDK iOS de Insta360 (API 1.11.x), que se obtiene en el [portal de Insta360](https://www.insta360.com/sdk/apply). Desde esta carpeta, con el paquete descomprimido:
+
+```sh
+sh scripts/install-insta360.sh "/ruta/Frameworks/INSCameraServiceSDK.xcframework/ios-arm64/INSCameraServiceSDK.framework"
+```
+
+Abre ATLASViewer.xcodeproj y ejecuta ATLASViewer en un iPhone o iPad físico (iOS o iPadOS 17 o posterior). El proyecto enlaza, incorpora y firma el framework en las compilaciones de dispositivo. El paquete del fabricante queda en Vendor/Insta360, excluido de Git. El simulador permite comprobar la interfaz.

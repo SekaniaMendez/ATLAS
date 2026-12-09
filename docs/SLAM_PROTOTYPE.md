@@ -5,11 +5,10 @@ mapa local fijo. Esta etapa implementa **odometría LiDAR con apoyo del girósco
 y mapeo mediante voxel hashing**. Es la base para añadir después superficies,
 objetos geométricos y referencias topográficas.
 
-El mapa todavía no tiene cierre de bucles, relocalización global, ajuste de
-controles RTK/estación total, reconocimiento neuronal ni compresión a planos o
-cilindros. Su origen y orientación horizontal inicial son arbitrarios. La IMU
-permite alinear la vertical con la gravedad; eso no convierte el mapa en un
-levantamiento georreferenciado.
+El seguimiento usa odometría local. Las revisitas verificadas a referencias
+estructurales guardadas pueden corregir en vivo la trayectoria y el mapa visible.
+La IMU alinea la vertical con la gravedad. El origen y la orientación horizontal
+inicial son arbitrarios. Consulta el [procedimiento de captura y revisita](PRECISION_WORKFLOW.md).
 
 ## Compilar
 
@@ -143,7 +142,7 @@ aplicarse a otros modelos ni a formatos de tag distintos sin verificar su protoc
 La opción `filter_mid360_low_confidence_tags` está en
 `sensor_preprocessor_config.hpp`; el probe la activa explícitamente. El resumen
 de consola muestra `lidar_points_rejected_by_tag`, un subconjunto del total de
-rechazos: primero se descartan puntos inválidos o a menos de 60 cm, sin contarlos
+rechazos: primero se descartan puntos inválidos o a menos de 85 cm, sin contarlos
 otra vez por tag. El filtro conserva tiempos y offsets originales. No detecta
 objetos en movimiento ni elimina rastros de un mapa ya guardado; para aplicar el
 cambio a una sesión anterior hay que reconstruirla desde la captura cruda.
@@ -232,7 +231,7 @@ inmóvil. Ejecuta el mismo motor de SLAM y produce:
 - `metrics.txt`: errores de trayectoria y superficie, conteos y resultado.
 
 El directorio del mapa incluye `slam_session.txt`: identifica el marco local,
-la ausencia de georreferenciación y cierre de bucles, los tamaños de voxel,
+el marco local, las revisitas aplicadas, los tamaños de voxel,
 los umbrales de keyframe y el estado al guardar.
 
 Estas métricas validan un caso controlado. No representan la precisión real del
@@ -265,6 +264,42 @@ flowchart LR
 | `VoxelMapArchive` | Guarda el lienzo en un directorio nuevo |
 | `UiStreamServer` | Publica snapshots completos con la bandera de coordenadas mundo, reemplazando snapshots pendientes |
 
+Al cruzar una puerta, los vecinos de un punto pueden pertenecer a paredes y
+marcos distintos. Si el registro normal pierde suficientes correspondencias,
+se repite desde la misma predicción y con el mismo mapa, reduciendo únicamente
+los vecindarios que no forman un plano válido: **12 → 8 → 6** por defecto.
+Nunca se reduce por debajo de seis celdas independientes, ni del mínimo
+configurado si éste es mayor. Un plano válido cuyo residual es excesivo se
+rechaza; no se buscan subconjuntos para hacer pasar ese residual.
+El reintento conserva los límites de solapamiento, dispersión, planitud,
+observabilidad, error y movimiento, y vuelve a comprobarlos en la pose final.
+Los registros normales válidos conservan su resultado. Esto evita pérdidas
+debidas a vecindarios mixtos; no permite localizarse sin geometría suficiente
+ni sustituye la recuperación local o un cierre de bucles.
+
+El reintento de registro puede repartir el peso entre regiones de un metro del
+escaneo. Las poblaciones de esas regiones permanecen fijas durante cada solve;
+una zona densamente muestreada no recibe peso ilimitado. Se intenta sólo después
+de fallar el ajuste habitual y su extensión a 30 iteraciones, desde la predicción
+original y sin cambiar el mapa. Los límites finales de geometría y movimiento
+siguen siendo obligatorios. Si el ajuste habitual sigue sin converger, existe
+un último reintento que fija sus planos medidos durante la optimización interior.
+Esto evita ciclos causados por cambiar de vecindario en cada iteración. Debe
+converger con los límites de paso originales y luego superar nuevamente los
+controles de soporte, observabilidad y residual con vecinos recalculados.
+Convergencia del objetivo fijo no significa que el gradiente del objetivo con
+asociaciones nuevas sea cero, ni una garantía de exactitud topográfica.
+La recuperación puede reutilizar una hipótesis
+geométrica reciente como semilla, pero debe validarla con cada escaneo nuevo.
+
+Se conservan además hasta dos referencias locales anteriores de geometría
+confirmada, con un máximo de 60.000 celdas medidas y radio de 15 m cada una.
+Después de cinco segundos sin recuperar se pueden consultar como alternativa;
+las hipótesis incompatibles se rechazan y la referencia elegida debe superar
+tres confirmaciones. El límite de un metro respecto de la última pose aceptada
+se mantiene. Esto no es relocalización global ni cierre de bucles, y no permite
+unir arbitrariamente un tramo sin solapamiento.
+
 La rotación y la compensación rotacional del movimiento durante el escaneo usan
 el giróscopo. La traslación se predice con velocidad constante estimada de poses
 aceptadas y se corrige geométricamente. **No se obtiene la posición integrando
@@ -294,6 +329,22 @@ keyframe. La pose sigue estimándose en todos los escaneos. Los keyframes aquí
 no constituyen un grafo de poses ni un mecanismo de cierre de bucles.
 
 ## Lienzo temporal y retirada de rastros — 28 de octubre de 2026
+
+Antes del registro, `RegistrationChangeFilter` identifica retornos que entran en
+espacio libre atravesado por rayos de al menos dos escaneos aceptados recientes.
+Conserva los segmentos medidos, no interpreta todo el voxel atravesado como libre:
+el punto debe quedar a menos de 5 cm de ambos segmentos, fuera de la banda de
+35 cm de sus superficies. La evidencia caduca en dos segundos y se reinicia al
+perder el seguimiento. No se usa con una predicción larga o incierta.
+
+Los candidatos a movimiento se excluyen del ajuste y de la incorporación al
+mapa; sus retornos siguen limitando la visibilidad de los rayos. Se conservan
+los índices originales del muestreo de registro para que excluir un punto no
+cambie todas las demás consultas. La captura RAW permanece intacta. Los
+contadores `change_candidates` y `change_candidates_total` permiten auditar la
+exclusión. Este filtro es **geométrico, sin red neuronal**: no etiqueta personas,
+puertas ni otros objetos. No puede detectar todo movimiento, y depende de la
+calidad de las poses, la visibilidad y la resolución del sensor.
 
 `TemporalCanvas` conserva una capa de candidatos separada del lienzo confirmado.
 Cada candidato retiene una medición original (incluido RGB opcional si lo aporta
@@ -341,7 +392,14 @@ su offset durante el deskew. La estimación de traslación sigue siendo la predi
 de velocidad constante del prototipo. El recorrido se limita a 2.000 rayos por
 escaneo, rotando la selección, 2.048 pasos por rayo y 40 m. Se excluyen los primeros
 60 cm y los últimos 20 cm antes de la superficie; la tolerancia lateral es 3 cm.
-La capa tiene un presupuesto de 300.000 celdas. Los parámetros están en
+La evidencia no confirmada (candidatos y soporte provisional) tiene un presupuesto
+de 300.000 celdas. Primero se retiran los candidatos vencidos; si aún falta espacio,
+se aplazan candidatos nuevos sin abortar el SLAM. Los candidatos existentes pueden
+confirmarse aunque el presupuesto esté lleno. Las celdas confirmadas tienen el
+límite independiente de bloques del lienzo: no se borran para admitir candidatos.
+La consola registra `temporal_capacity_deferred`, `temporal_capacity_scans` y
+`temporal_capacity_last`; el informe guarda también `temporal_unconfirmed_cell_limit`.
+Los parámetros están en
 [`temporal_canvas_config.hpp`](../core/slam/include/atlas/slam/temporal_canvas_config.hpp)
 y se incluyen mediante `VoxelSlamConfig::temporal_canvas`. `enabled=false` permite
 comparar con el acumulador anterior. Hay que recompilar después de cambiar defaults.
@@ -399,11 +457,12 @@ Los valores iniciales son:
 - Escaneo nominal: **100 ms**.
 - Rango de integración: **0,60 a 40 m**.
 - Cola SLAM: **32 MiB** de presupuesto de eventos.
-- Límites: 20.000 bloques del lienzo, 8.000 bloques de correspondencias y
+- El lienzo admite hasta 2.560.000 bloques y 4 GiB para los metadatos de bloques y las filas de vóxeles asignadas. El mapa
+  de correspondencias admite 64.000 bloques y 256 MiB. La trayectoria admite
   100.000 poses.
 
-Cada bloque del contenedor contiene 8 × 8 × 8 celdas: el bloque del lienzo mide
-40 cm de lado con la configuración anterior. Las celdas no observadas se
+Cada bloque abarca 8 × 8 × 8 celdas y reserva filas de ocho celdas al observarlas.
+El bloque del lienzo mide 40 cm de lado. Las celdas no observadas se
 mantienen desconocidas; no son espacio libre confirmado. Los presupuestos
 limitan el crecimiento, pero no equivalen a un límite exacto de memoria del
 proceso. El motor usa mapas residentes; todavía no integra la caché paginada

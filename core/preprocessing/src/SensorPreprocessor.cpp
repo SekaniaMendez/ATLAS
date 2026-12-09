@@ -14,7 +14,7 @@ class SensorPreprocessor::Impl {
  public:
   Impl(atlas::sensors::SensorDataBus& output, const SensorPreprocessorConfig& config)
       : output_(output),
-        lidar_filter_(config.minimum_lidar_distance_m, config.filter_mid360_low_confidence_tags),
+        lidar_filter_(config.minimum_lidar_distance_m, config.filter_mid360_low_confidence_tags, config.view_mask),
         imu_monitor_({
             .abrupt_jerk_threshold_m_s3 = config.abrupt_jerk_threshold_m_s3,
             .abrupt_angular_speed_threshold_rad_s = config.abrupt_angular_speed_threshold_rad_s,

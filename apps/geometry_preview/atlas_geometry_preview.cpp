@@ -1,4 +1,5 @@
 #include <atlas/ui/UiStreamServer.hpp>
+#include "ControlPointCsv.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -20,9 +21,11 @@ void stop(int) { running = 0; }
 
 struct Options {
   std::filesystem::path input;
+  std::filesystem::path control_points;
   uint16_t port = 47777;
   double seconds = 0;
   bool exercise_clears = false;
+  bool no_bonjour = false;
 };
 
 unsigned long long integer(const std::string& value) {
@@ -38,9 +41,11 @@ Options options(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string argument = argv[i];
     if (argument == "--exercise-clears") result.exercise_clears = true;
-    else if ((argument == "--input" || argument == "--port" || argument == "--seconds") && i + 1 < argc) {
+    else if (argument == "--no-bonjour") result.no_bonjour = true;
+    else if ((argument == "--input" || argument == "--control-points" || argument == "--port" || argument == "--seconds") && i + 1 < argc) {
       const std::string value = argv[++i];
       if (argument == "--input") result.input = value;
+      else if (argument == "--control-points") result.control_points = value;
       else if (argument == "--port") {
         const auto number = integer(value);
         if (number < 1 || number > 65535) throw std::runtime_error("Port must be between 1 and 65535");
@@ -131,9 +136,11 @@ uint64_t timestamp() {
 
 int run(const Options& args) {
   const auto points = read_points(args.input);
+  auto controls = args.control_points.empty() ? atlas::ui::wire::ControlPointSnapshot{}
+      : atlas::preview::read_control_points(args.control_points, args.input);
   atlas::ui::UiStreamServerConfig config;
   config.port = args.port;
-  config.service_name = "ATLAS geometry recording";
+  config.service_name = args.no_bonjour ? "" : "ATLAS geometry recording";
   config.source_kind = atlas::ui::StreamSourceKind::Recorded;
   config.world_frame = true;
   config.live_geometry = true;
@@ -164,6 +171,10 @@ int run(const Options& args) {
     status.scans_accepted = ++sequence;
     status.message = std::string("OFFLINE GEOMETRY PREVIEW: ") + names[phase] + "; saved PLY, not live SLAM";
     server.publish_slam_status(status);
+    auto current_controls = controls;
+    current_controls.timestamp_ns = status.timestamp_ns;
+    if (phase == 2 || phase == 4) current_controls.points.clear();
+    server.publish_control_points(current_controls);
     atlas::sensors::LidarFrame frame;
     frame.timestamp.nanoseconds = status.timestamp_ns;
     if (phase != 2) {
@@ -190,7 +201,7 @@ int run(const Options& args) {
 
 int main(int argc, char** argv) {
   if (argc == 2 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h")) {
-    std::cout << "atlas_geometry_preview --input SAVED.ply [--port 47777] [--seconds 0] [--exercise-clears]\n"
+    std::cout << "atlas_geometry_preview --input SAVED.ply [--control-points MATCHING.csv] [--port 47777] [--seconds 0] [--exercise-clears] [--no-bonjour]\n"
                  "Streams saved measurements and live geometry to ATLASViewer without any LiDAR.\n"
                  "--exercise-clears cycles progressive/full/empty/reappearance/lost/recovered every 3 seconds.\n"
                  "--seconds 0 runs until Ctrl+C. Input files are never modified.\n";

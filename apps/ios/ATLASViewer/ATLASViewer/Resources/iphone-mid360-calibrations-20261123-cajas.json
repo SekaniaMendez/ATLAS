@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "id": "iphone14pro-mid360-cajas-20261123-preview-v1",
+      "display_name": "iPhone 14 Pro · Cajas 23/11 · RGB provisional",
+      "device_identifiers": ["iPhone15,2"],
+      "dimensions_mm": { "height": 147.5, "width": 71.5, "thickness": 7.85 },
+      "camera_lens": "wide",
+      "verified": false,
+      "lidar_to_camera": {
+        "rotation_matrix_row_major": [
+          -0.3095722412541415, -0.006986009059575929, -0.9508502632498493,
+          -0.011993720573906182, 0.9999221496504063, -0.0034417009320724394,
+          0.9508002829783356, 0.010338777293775692, -0.3096319291875226
+        ],
+        "translation_m": [0.05309540009693604, -0.03271049581758273, -0.05737762187441364]
+      },
+      "notes": "Sólo para visualizar y exportar color con el montaje del 23/11 y la cámara trasera 1×. En dos tomas reservadas, el error P95 fue de 15,25 px y el máximo de 19,39 px. La incertidumbre temporal estimada en la toma de movimiento fue de 16,67 ms. El modo continuo estima el reloj en cada sesión.",
+      "preview_provenance": {
+        "source_path": "output/calibration/2026-11-23-cajas/propuesta-espacial.json",
+        "source_sha256": "2a6baa73fd0e893922afd1bad1e0b5b15371bbb6a5b02a613a125025a2383a37",
+        "training_views": [1, 2, 3, 7],
+        "validation_views": [4, 9],
+        "validation_points": 8,
+        "held_out_p95_px": 15.254986930098568,
+        "held_out_max_px": 19.389998690587404,
+        "clock_uncertainty_ns": 16667792,
+        "clock_alignment_verified": false,
+        "spatial_quality_gates_passed": false
+      }
+    }
+  ]
+}

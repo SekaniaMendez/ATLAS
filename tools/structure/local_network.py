@@ -35,6 +35,27 @@ def local_addresses():
         return []
 
 
+def wifi_addresses_from_hardware_ports(text, addresses):
+    """Identify Wi-Fi by its hardware port, never by en0 or a hotspot IP range."""
+    interfaces, wireless = set(), False
+    for line in text.splitlines():
+        if line.startswith("Hardware Port:"):
+            wireless = line.partition(":")[2].strip().casefold() in ("wi-fi", "airport")
+        elif wireless and line.startswith("Device:"):
+            interfaces.add(line.partition(":")[2].strip())
+    return [item for item in addresses if item["interface"] in interfaces and not item["link_local"]]
+
+
+def wifi_addresses(addresses=None):
+    """Addresses usable without the iPhone USB tether; discovery remains optional."""
+    try:
+        ports = subprocess.check_output(["/usr/sbin/networksetup", "-listallhardwareports"],
+                                        text=True, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return wifi_addresses_from_hardware_ports(ports, local_addresses() if addresses is None else addresses)
+
+
 def access_token(path):
     """Persist pairing across server restarts; secrets stay in ignored local build/."""
     path = Path(path)

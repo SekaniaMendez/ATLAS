@@ -10,6 +10,7 @@ struct CameraFusionOptions {
   std::optional<int64_t> offset;
   std::optional<uint64_t> uncertainty;
   std::optional<timesync::ClockSource> clock;
+  [[nodiscard]] bool specified() const { return offset || uncertainty || clock; }
   template<class T> static T number(const std::string& text) {
     T value{};
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);

@@ -18,6 +18,10 @@ int main() {
     VoxelMapArchive::save(temp.path / "snapshot", map);
     auto loaded = VoxelMapArchive::load(temp.path / "snapshot");
     REQUIRE(loaded.voxel_count() == map.voxel_count() && loaded.block_count() == map.block_count());
+    REQUIRE(loaded.block_storage_bytes() == map.block_storage_bytes());
+    const size_t load_bytes = map.block_storage_bytes() + 4 * sizeof(MapPoint);
+    REQUIRE(VoxelMapArchive::load(temp.path / "snapshot", load_bytes).voxel_count() == 2);
+    rejects([&] { (void)VoxelMapArchive::load(temp.path / "snapshot", load_bytes - 1); });
     REQUIRE(loaded.revision() == map.revision() && loaded.accepted_hit_count() == 21);
     REQUIRE(loaded.find_at({.x_m = 100}) != nullptr); // preserved outside edited boundary
     REQUIRE(loaded.find_at({.x_m = -1.1, .z_m = 0.1})->samples[0].reflectivity == 18);

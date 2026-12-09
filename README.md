@@ -213,7 +213,11 @@ Changing a C++ default requires rebuilding the consuming application.
 - [x] Raw capture/replay, paged map storage and temporal synchronization ([usage and limits](docs/CAPTURE_AND_SYNCHRONIZATION.md))
 - [x] Read-only Z1 GNSS reception over Wi-Fi, raw/CSV recording and checked RTK/GPS/UTC
   telemetry ([run `./startGnss.sh --seconds 60`](docs/GNSS_Z1.md)); map-anchor timing and mounting calibration remain pending
-- [ ] GNSS fusion & georeferencing
+- [x] Joint LiDAR/GNSS/iPhone acquisition with owned-session shutdown and camera recovery
+  ([run `./startFusion.sh`](docs/FUSION_SESSION.md))
+- [x] Offline rigid GNSS georeferencing and a separate control-point layer in ATLAS Viewer,
+  gated on measured mounting, clock and reference calibration ([usage and limits](docs/GEOREFERENCE.md))
+- [ ] Online GNSS pose fusion and correction of internal map drift
 - [ ] AI perception modules
 - [x] Initial real-time visualization pipeline
 
@@ -252,3 +256,4 @@ Some submodules (e.g., vendor SDKs) are subject to their own licenses.
 
 - [Fusión cámara–LiDAR como complemento de movimiento](docs/CAMERA_LIDAR_FUSION.md).
 - [Rig ajustable de Blender: iPhone 14 Pro + MID-360 + bastón](hardware/rig/README.md).
+- [Recorrido, referencias estructurales y controles de precisión](docs/PRECISION_WORKFLOW.md).

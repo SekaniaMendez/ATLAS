@@ -9,9 +9,19 @@ set(ATLAS_CORE_SOURCES
   preprocessing/src/SensorPreprocessor.cpp
   slam/src/SparseVoxelMap.cpp
   slam/src/VoxelRegistration.cpp
+  slam/src/RecoveryMatcher.cpp
+  slam/src/RecoveryReferenceHistory.cpp
+  slam/src/StructuralReferenceService.cpp
+  slam/src/StructuralRevisitMatcher.cpp
+  slam/src/PartialRevisitRegistration.cpp
   slam/src/VoxelSlamEngine.cpp
   slam/src/TemporalCanvas.cpp
+  slam/src/RegistrationChangeFilter.cpp
   slam/src/CameraColorizer.cpp
+  slam/src/ContinuousCameraSync.cpp
+  slam/src/LivePhotoSectors.cpp
+  slam/src/CameraRgbStorage.cpp
+  slam/src/CameraPreviewArchive.cpp
   geometry/src/LiveGeometry.cpp
   storage/src/Capture.cpp
   storage/src/CaptureCodec.cpp

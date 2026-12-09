@@ -34,10 +34,11 @@ void CameraReceiver::receive() {
     std::array<std::byte, camera_wire::header_size> header;
     while (receive_all(fd_, header)) {
       const auto size = camera_wire::payload_size(header);
-      if (!size) { ++rejected_; break; }
+      const auto version = camera_wire::payload_version(header);
+      if (!size || !version) { ++rejected_; break; }
       std::vector<std::byte> payload(*size);
       if (!receive_all(fd_, payload)) break;
-      auto frame = camera_wire::decode(payload);
+      auto frame = camera_wire::decode(payload, *version);
       if (!frame) { ++rejected_; break; }
       if (handler_ && handler_(std::move(*frame))) ++received_;
       else ++rejected_;

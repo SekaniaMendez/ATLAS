@@ -5,10 +5,13 @@
 
 namespace atlas::preprocessing {
 
-LiDARFilter::LiDARFilter(const float minimum_distance_m, const bool filter_mid360_low_confidence_tags)
+LiDARFilter::LiDARFilter(const float minimum_distance_m, const bool filter_mid360_low_confidence_tags,
+                         sensors::LidarViewMaskConfig view_mask)
     : minimum_distance_squared_(std::max(0.0F, minimum_distance_m) *
                                 std::max(0.0F, minimum_distance_m)),
-      filter_mid360_low_confidence_tags_(filter_mid360_low_confidence_tags) {}
+      filter_mid360_low_confidence_tags_(filter_mid360_low_confidence_tags), view_mask_(view_mask) {
+  view_mask_.validate();
+}
 
 LiDARFilterResult LiDARFilter::filter(const atlas::sensors::LidarFrame& input) const {
   LiDARFilterResult result;
@@ -20,6 +23,11 @@ LiDARFilterResult LiDARFilter::filter(const atlas::sensors::LidarFrame& input) c
   result.frame.points.reserve(input.points.size());
 
   for (const auto& point : input.points) {
+    if (!view_mask_.keeps(point.x_m, point.y_m, point.z_m)) {
+      ++result.rejected_points;
+      ++result.rejected_by_view_mask;
+      continue;
+    }
     const float distance_squared =
         point.x_m * point.x_m + point.y_m * point.y_m + point.z_m * point.z_m;
     if (!std::isfinite(distance_squared) || distance_squared < minimum_distance_squared_) {

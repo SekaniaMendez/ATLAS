@@ -4,6 +4,9 @@
 #include <atlas/slam/voxel_registration_config.hpp>
 #include <atlas/slam/temporal_canvas_config.hpp>
 #include <atlas/slam/camera_fusion_config.hpp>
+#include <atlas/slam/camera_preview_config.hpp>
+#include <atlas/slam/motion_compensation_config.hpp>
+#include <atlas/sensors/LidarViewMask.hpp>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,24 +15,38 @@ namespace atlas::slam {
 
 /// Prototype local LiDAR odometry with gyro prediction/rotational deskew.
 /// Coordinate frame: local metric frame, gravity-aligned when IMU is enabled.
-/// It does not supply a surveyed/geographic reference or loop closure.
+/// Optional structural revisits constrain the local map; its origin is not surveyed.
 struct VoxelSlamConfig {
+  bool automatic_recovery_enabled = false; // local, stable-map relocalization only
+  bool structural_references_enabled = false;
+  bool live_loop_closure_enabled = false;
+  bool geometric_change_filter_enabled = true;
   SparseVoxelMapConfig canvas{.voxel_size_m = 0.05, .max_samples_per_voxel = 1};
   SparseVoxelMapConfig matching_map{.voxel_size_m = 0.20, .max_samples_per_voxel = 8};
   VoxelRegistrationConfig registration;
   TemporalCanvasConfig temporal_canvas;
   CameraFusionConfig camera_fusion;
+  CameraPreviewConfig camera_preview;
+  MotionCompensationConfig motion_compensation;
   uint64_t scan_duration_ns = 100'000'000;
   uint64_t max_scan_duration_ns = 250'000'000;
   size_t minimum_scan_points = 100;
   size_t maximum_scan_points = 40'000;
   double input_voxel_size_m = 0.08;
-  double minimum_range_m = 0.60;
+  double minimum_range_m = 0.85;
+  sensors::LidarViewMaskConfig view_mask;
+  /// Output coverage only; registration and internal stable map retain all views.
+  sensors::LidarViewMaskConfig output_view_mask;
   double maximum_range_m = 40.0;
   size_t max_queue_bytes = 32 * 1024 * 1024;
   size_t max_pending_scans = 4;
-  size_t max_canvas_blocks = 20'000;
-  size_t max_matching_blocks = 8'000;
+  // Budget metadata by the rows and blocks actually allocated. Independent
+  // block caps bound spatial index growth on extremely sparse scans. Sample
+  // buffers, temporal evidence and other services consume additional memory.
+  size_t max_canvas_blocks = 2'560'000;
+  size_t max_matching_blocks = 64'000;
+  size_t max_canvas_block_storage_bytes = 4ULL * 1024 * 1024 * 1024;
+  size_t max_matching_block_storage_bytes = 256ULL * 1024 * 1024;
   size_t max_trajectory_poses = 100'000;
   bool use_imu = true;
   uint64_t imu_initialization_ns = 500'000'000;
@@ -45,6 +62,8 @@ struct VoxelSlamConfig {
   /// Maximum individual gyro residual after removing the candidate mean bias.
   double stationary_gyro_limit_rad_s = 0.03;
   /// Root mean squared vector residual, not a per-axis standard deviation.
+  /// Bounded vibration can also initialize after two seconds of stable 100 ms
+  /// means, with independent raw magnitude, gyro peak/bias and gap checks.
   double stationary_gyro_stddev_rad_s = 0.01;
   double stationary_accel_tolerance_m_s2 = 1.0;
   double stationary_accel_stddev_m_s2 = 0.20;

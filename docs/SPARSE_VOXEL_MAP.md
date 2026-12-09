@@ -20,12 +20,11 @@ negativas. Las claves completas se comparan para resolver colisiones del hash.
 - Consumir cambios: O(bloques modificados), sin recorrer el mapa completo.
 - Diagnóstico de memoria: O(celdas asignadas), fuera del camino por punto.
 
-Un bloque se asigna con su primera observación. Dentro del bloque se reserva
-metadata para sus 512 celdas; las celdas sin observar no asignan muestras. Esto
-favorece el acceso a vecinos, pero desperdicia metadata cuando las observaciones
-están muy dispersas. No se afirma que use menos memoria que todos los diseños de
-hash por voxel. El tamaño de bloque es una decisión inicial que debe contrastarse
-con capturas reales.
+Un bloque se asigna con su primera observación. Contiene un índice de 64 filas.
+La primera observación en una fila reserva los metadatos de sus ocho celdas
+contiguas en X. Sólo las celdas observadas reservan muestras. Borrar la última
+celda ocupada de una fila libera la fila. `block_storage_bytes()` permite
+consultar en tiempo constante cuánto ocupan los índices de bloques y las filas.
 
 Ausencia de voxel significa **desconocido**. La fase 1 no calcula espacio libre
 mediante rayos ni genera superficies de colisión.
@@ -154,7 +153,8 @@ de 10×8×4 m a 6,25 cm, mezcla el orden de entrada y consulta impactos y espaci
 desconocidos. Comprueba que repetir capturas no aumenta las capacidades después de
 llenar los buffers. Publica tiempos orientativos, sin umbrales de velocidad frágiles.
 
-Una ejecución inicial en AppleClang 21, Release, dio:
+Una ejecución inicial en AppleClang 21, Release, con la representación anterior
+que reservaba las 512 celdas de cada bloque, dio:
 
 - 76.424 voxels observados, 1.048 bloques y 536.576 celdas asignadas, frente a
   1.310.720 celdas posibles del volumen completo.

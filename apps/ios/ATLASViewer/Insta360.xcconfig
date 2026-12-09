@@ -1,0 +1,2 @@
+// The licensed device framework and opt-in settings are installed together.
+#include? "Vendor/Insta360/Device.xcconfig"

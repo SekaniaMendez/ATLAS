@@ -8,6 +8,7 @@
 #include <atlas/sensors/SensorStatus.hpp>
 #include <atlas/timesync/SensorTimestamp.hpp>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -96,13 +97,21 @@ class LivoxSource::Impl {
     if (!running_.compare_exchange_strong(expected, true)) {
       return true;
     }
+    {
+      std::lock_guard lock(error_mutex_);
+      last_error_.clear();
+    }
+    {
+      std::lock_guard lock(device_mutex_);
+      last_point_handle_ = 0;
+      last_point_arrival_ = {};
+    }
 
     publish_status(0, atlas::sensors::ConnectionState::Connecting, "initializing Livox SDK");
     const char* config_path = config_.config_path.empty() ? nullptr : config_.config_path.c_str();
     if (!LivoxLidarSdkInit(config_path)) {
-      set_error("LivoxLidarSdkInit failed");
       running_.store(false);
-      publish_status(0, atlas::sensors::ConnectionState::Error, last_error());
+      publish_status(0, atlas::sensors::ConnectionState::Error, "LivoxLidarSdkInit failed");
       return false;
     }
 
@@ -183,7 +192,8 @@ class LivoxSource::Impl {
     if (status != kLivoxLidarStatusSuccess || (response != nullptr && response->ret_code != 0)) {
       self.rejected_packets_.fetch_add(1, std::memory_order_relaxed);
       self.publish_status(handle, atlas::sensors::ConnectionState::Error,
-                          "MID-360 rejected a stream control request");
+                          "MID-360 stream control failed, SDK status=" + std::to_string(status) +
+                          (response ? ", device ret_code=" + std::to_string(response->ret_code) : ""));
     }
   }
 
@@ -197,26 +207,32 @@ class LivoxSource::Impl {
       return;
     }
 
+    bool already_receiving_points;
     {
       std::lock_guard lock(device_mutex_);
       serial_number_ = fixed_string(info->sn, sizeof(info->sn));
       ip_address_ = fixed_string(info->lidar_ip, sizeof(info->lidar_ip));
+      // UDP data can arrive several seconds before the first discovery ACK.
+      // A fresh decoded packet already proves that point sending is enabled.
+      already_receiving_points = last_point_handle_ == handle &&
+          last_point_arrival_ != std::chrono::steady_clock::time_point{} &&
+          std::chrono::steady_clock::now() - last_point_arrival_ <= std::chrono::milliseconds(250);
     }
 
     publish_status(handle, atlas::sensors::ConnectionState::Streaming, "MID-360 connected");
 
-    if (config_.enable_point_cloud) {
+    if (config_.enable_point_cloud && !already_receiving_points) {
       const auto status = EnableLivoxLidarPointSend(handle, &Impl::control_callback, this);
       if (status != kLivoxLidarStatusSuccess) {
         publish_status(handle, atlas::sensors::ConnectionState::Error,
-                       "failed to request point cloud streaming");
+                       "failed to request point cloud streaming, SDK status=" + std::to_string(status));
       }
     }
     if (config_.enable_imu) {
       const auto status = EnableLivoxLidarImuData(handle, &Impl::control_callback, this);
       if (status != kLivoxLidarStatusSuccess) {
         publish_status(handle, atlas::sensors::ConnectionState::Error,
-                       "failed to request IMU streaming");
+                       "failed to request IMU streaming, SDK status=" + std::to_string(status));
       }
     }
   }
@@ -253,6 +269,11 @@ class LivoxSource::Impl {
       return;
     }
 
+    if (!frame.points.empty()) {
+      std::lock_guard lock(device_mutex_);
+      last_point_handle_ = handle;
+      last_point_arrival_ = std::chrono::steady_clock::now();
+    }
     point_packets_.fetch_add(1, std::memory_order_relaxed);
     points_.fetch_add(frame.points.size(), std::memory_order_relaxed);
     output_.publish(frame);
@@ -353,7 +374,11 @@ class LivoxSource::Impl {
   }
 
   void publish_status(const uint32_t handle, const atlas::sensors::ConnectionState state,
-                      std::string message) const noexcept {
+                      std::string message) noexcept {
+    if (state == atlas::sensors::ConnectionState::Error) {
+      std::lock_guard lock(error_mutex_);
+      if (last_error_.empty()) last_error_ = message;
+    }
     atlas::sensors::SensorStatus status;
     status.sensor_id = handle;
     status.state = state;
@@ -365,11 +390,6 @@ class LivoxSource::Impl {
     }
     status.message = std::move(message);
     output_.publish(status);
-  }
-
-  void set_error(std::string message) {
-    std::lock_guard lock(error_mutex_);
-    last_error_ = std::move(message);
   }
 
   atlas::sensors::SensorDataBus& output_;
@@ -385,6 +405,8 @@ class LivoxSource::Impl {
   mutable std::mutex error_mutex_;
   std::string last_error_;
   mutable std::mutex device_mutex_;
+  uint32_t last_point_handle_ = 0;
+  std::chrono::steady_clock::time_point last_point_arrival_{};
   std::string serial_number_;
   std::string ip_address_;
 };

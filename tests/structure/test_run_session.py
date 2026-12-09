@@ -38,9 +38,14 @@ if not settings.get("no_ply"):
     value("--ply").write_text("ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 0\n")
 value("--trajectory").write_text("x,y,z\n0,0,0\n")
 value("--session-report").write_text("frame=local metric\nimu_mode=gyro prediction and rotational deskew; stationary gravity initialization\n")
+if settings.get("failure_reason"):
+    print("[ATLAS SLAM] stopping after fatal error: " + settings["failure_reason"], file=sys.stderr, flush=True)
 if "--map" in args:
     value("--map").mkdir()
     (value("--map") / "map.atlas").write_text("stub map")
+if "--record" in args:
+    value("--record").mkdir()
+    (value("--record") / "raw-test").write_text("raw acquisition preserved")
 sys.exit(settings.get("probe_exit", 0))
 '''
 
@@ -158,6 +163,8 @@ class SessionTests(unittest.TestCase):
         self.assertFalse((session / "mapa").exists())
         self.assertTrue((session / "geometria/scene.glb").is_file())
         self.assertIn("--session-report", status["capture_command"])
+        self.assertIn("--record", status["capture_command"])
+        self.assertEqual((session / "raw/raw-test").read_text(),"raw acquisition preserved")
 
     def test_sigterm_uses_the_probes_graceful_sigint_handler(self):
         self.start({"wait_probe": True}, keep=True)
@@ -183,11 +190,15 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(status["state"], "needs_review")
         self.assertTrue((session / "mediciones.ply").is_file())
 
-    def test_tracking_failure_is_not_hidden_by_successful_geometry(self):
-        self.start({"probe_exit": 1})
+    def test_tracking_failure_stops_pipeline_and_surfaces_cause(self):
+        reason = "Input queue overflow in a partial acquisition"
+        self.start({"probe_exit": 1, "failure_reason": reason})
         code, session, status, output = self.finish()
         self.assertEqual(code, 1, output)
-        self.assertEqual(status["analyzer_exit"], 0)
+        self.assertIsNone(status["analyzer_exit"])
+        self.assertEqual(status["error"], reason)
+        self.assertIn(reason, output)
+        self.assertFalse((self.root / "analyzer-ready").exists())
         self.assertTrue((session / "mediciones.ply").is_file())
 
     def test_interrupted_reconstruction_keeps_measurements(self):

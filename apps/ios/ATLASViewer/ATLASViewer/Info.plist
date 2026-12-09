@@ -32,6 +32,8 @@
 		<string>_atlas._tcp</string>
 		<string>_atlas-labels._tcp</string>
 	</array>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>ATLAS busca tu ONE X2 y controla su grabación durante el levantamiento.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>ATLAS usa la cámara para superponer y colorear la nube de puntos del MID360.</string>
 	<key>NSLocalNetworkUsageDescription</key>

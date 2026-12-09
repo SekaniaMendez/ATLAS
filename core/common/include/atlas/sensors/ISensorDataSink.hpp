@@ -1,8 +1,8 @@
 #pragma once
 
 #include <atlas/imu/ImuSample.hpp>
-#include <atlas/sensors/LidarFrame.hpp>
 #include <atlas/sensors/CameraFrame.hpp>
+#include <atlas/sensors/LidarFrame.hpp>
 #include <atlas/sensors/SensorStatus.hpp>
 #include <atlas/sensors/SensorWarning.hpp>
 

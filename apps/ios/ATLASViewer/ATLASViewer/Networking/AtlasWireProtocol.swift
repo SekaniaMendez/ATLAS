@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 enum AtlasMessageType: UInt16 {
     case hello = 1
@@ -61,6 +62,207 @@ struct AtlasSlamStatus {
     let rejectedScans: UInt64
     let message: String
     let timestampNanoseconds: UInt64
+
+    // Compatible with existing ATLS clients: recovery remains a nonfatal lost state.
+    var isRecovering: Bool {
+        state == .lost && !fatalError && message.hasPrefix("RECOVERING:")
+    }
+}
+
+struct AtlasLiveLoopStatus {
+    let revision: UInt64
+    let loopCount: UInt64
+    let message: String
+}
+
+enum AtlasStructuralReferenceStage: UInt16 {
+    case searching = 0, candidate = 1, holding = 2, confirmed = 3, revisit = 4, suspended = 5
+}
+
+struct AtlasReferenceGuidance: Equatable {
+    enum Kind: UInt8 { case secondWall = 1, floor = 2, floorAndWall = 3 }
+    let kind: Kind
+    let secondaryViews: UInt32
+    let referenceID: UInt32
+    let referenceSequence: UInt32
+    let timestampNanoseconds: UInt64
+    let target: SIMD3<Double>?
+}
+
+/// An automatically proposed local frame, never a surveyed/GNSS control point.
+struct AtlasStructuralReferenceStatus: Equatable {
+    let sequence: UInt32
+    let timestampNanoseconds: UInt64
+    let stage: AtlasStructuralReferenceStage
+    let referenceID: UInt32
+    let referenceCount: UInt32
+    let observabilityRank: UInt32
+    let heldSeconds: Float
+    let requiredSeconds: Float
+    let wallProbability: Float
+    let message: String
+    /// Metres and right-handed column axes in the displayed SLAM map.
+    let origin: SIMD3<Double>
+    let axes: [SIMD3<Double>]
+    var guidance: AtlasReferenceGuidance?
+
+    /// The Mac knows the physical front of this mount and the current SLAM attitude.
+    /// It puts the immediate action on the first line; older hosts send a single message.
+    var compactInstruction: String {
+        message.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
+    }
+
+    var progress: Double {
+        if isSaved { return 1 }
+        guard stage == .holding || isPausedCapture, requiredSeconds > 0 else { return 0 }
+        return min(1, max(0, Double(heldSeconds / requiredSeconds)))
+    }
+    var isBuilding: Bool { (stage == .candidate && referenceID > 0) || stage == .holding || isPausedForTracking }
+    var isPausedForTracking: Bool { stage == .suspended && referenceID > 0 && timestampNanoseconds > 0 }
+    var isPausedCapture: Bool { (stage == .candidate && referenceID > 0 && heldSeconds > 0) || isPausedForTracking }
+    var isSaved: Bool { stage == .confirmed || stage == .revisit }
+    /// Shared by the map marker and its status card; creation has its own color.
+    var markerColor: SIMD4<Float> {
+        if isBuilding { return SIMD4(1, 0.2, 0.85, 1) }
+        if isSaved { return observabilityRank == 3 ? SIMD4(0.25, 1, 0.65, 1) : SIMD4(1, 0.7, 0.2, 1) }
+        return SIMD4(0.65, 0.7, 0.75, 1)
+    }
+    var isDisabled: Bool { stage == .suspended && timestampNanoseconds == 0 }
+    var hasVisibleFrame: Bool {
+        !isPausedForTracking && observabilityRank > 0 && (isBuilding || isSaved)
+    }
+    var markerLabel: String? { hasVisibleFrame && referenceID > 0 ? "Ref. \(referenceID)" : nil }
+    /// Uses the same LiDAR-to-view axis convention as the Metal geometry shader.
+    func markerAnchor(viewProjection: simd_float4x4, worldScale: Float, viewport: CGSize) -> CGPoint? {
+        guard markerLabel != nil else { return nil }
+        return Self.project(origin, viewProjection: viewProjection, worldScale: worldScale, viewport: viewport)
+    }
+    func aimAnchor(viewProjection: simd_float4x4, worldScale: Float, viewport: CGSize) -> CGPoint? {
+        guard let target = guidance?.target, hasVisibleFrame, !isPausedCapture else { return nil }
+        return Self.project(target, viewProjection: viewProjection, worldScale: worldScale, viewport: viewport)
+    }
+    private static func project(_ point: SIMD3<Double>, viewProjection: simd_float4x4,
+                                worldScale: Float, viewport: CGSize) -> CGPoint? {
+        guard viewport.width > 0, viewport.height > 0 else { return nil }
+        let world = SIMD3<Float>(-Float(point.y), Float(point.z), -Float(point.x)) * worldScale
+        let clip = viewProjection * SIMD4<Float>(world, 1)
+        guard clip.w > 0, abs(clip.x) <= clip.w, abs(clip.y) <= clip.w, (0...clip.w).contains(clip.z)
+        else { return nil }
+        return CGPoint(x: CGFloat(1 + clip.x / clip.w) * viewport.width / 2,
+                       y: CGFloat(1 - clip.y / clip.w) * viewport.height / 2)
+    }
+    func accepting(_ update: AtlasReferenceGuidance) -> Self? {
+        guard hasVisibleFrame, !isPausedCapture, !(isSaved && observabilityRank == 3), referenceID == update.referenceID,
+              sequence == update.referenceSequence, timestampNanoseconds == update.timestampNanoseconds
+        else { return nil }
+        var result = self
+        result.guidance = update
+        return result
+    }
+    var title: String {
+        switch stage {
+        case .searching: return "Busca una referencia"
+        case .candidate:
+            if let markerLabel { return isPausedCapture ? "\(markerLabel) en pausa" : "\(markerLabel) candidata" }
+            return "Superficie detectada"
+        case .holding:
+            guard let markerLabel else { return "Captando referencia" }
+            return referenceID <= referenceCount ? "Ampliando \(markerLabel)" : "Captando \(markerLabel)"
+        case .confirmed: return observabilityRank < 3 ? "Referencia parcial guardada" : "Referencia local guardada"
+        case .revisit: return "Referencia reobservada"
+        case .suspended: return isPausedForTracking ? "Ref. \(referenceID) en pausa" : "Guía en pausa"
+        }
+    }
+}
+
+/// One bit per displayed point, matched to the following world cloud and its holding reference.
+struct AtlasReferenceWallMask {
+    let cloudSequence: UInt32
+    let cloudTimestamp: UInt64
+    let pointCount: Int
+    let referenceID: UInt32
+    let referenceTimestamp: UInt64
+    let bits: Data
+
+    func matches(_ status: AtlasStructuralReferenceStatus?) -> Bool {
+        status?.stage == .holding && status?.referenceID == referenceID &&
+            status?.timestampNanoseconds == referenceTimestamp
+    }
+}
+
+/// Ordering is local to one TCP session. Old geometry jobs cannot restore a
+/// reference after tracking loss, an empty map or a newer accepted guide state.
+struct AtlasStructuralReferenceOrdering {
+    private var invalidatedThrough: UInt64?
+    private var lastTimestamp: UInt64?
+    private var lastSequence: UInt32?
+
+    mutating func reset() { self = Self() }
+    mutating func invalidate(at timestamp: UInt64) {
+        invalidatedThrough = max(invalidatedThrough ?? 0, timestamp)
+    }
+    mutating func accept(_ status: AtlasStructuralReferenceStatus) -> Bool {
+        if let invalidatedThrough {
+            // A pause can share the timestamp of the tracking-loss notice.
+            // This stage only updates the text; it cannot restore geometry.
+            if status.timestampNanoseconds < invalidatedThrough ||
+                (status.timestampNanoseconds == invalidatedThrough && status.stage != .suspended) { return false }
+        }
+        if let lastTimestamp {
+            guard status.timestampNanoseconds >= lastTimestamp else { return false }
+            if status.timestampNanoseconds == lastTimestamp, let lastSequence {
+                let delta = status.sequence &- lastSequence
+                guard delta > 0 && delta < 0x8000_0000 else { return false }
+            }
+        }
+        lastTimestamp = status.timestampNanoseconds
+        lastSequence = status.sequence
+        return true
+    }
+}
+
+/// Last accepted SLAM position. It is never derived from the phone camera/IMU.
+struct AtlasSlamPose {
+    let sequence: UInt32
+    let timestampNanoseconds: UInt64
+    let segmentID: UInt64
+    let position: SIMD3<Float>?
+    let isTracking: Bool
+}
+
+enum AtlasCameraSyncState: UInt8 {
+    case disabled = 0, waitingMotion = 1, synchronized = 2, stale = 3, reacquiring = 4, error = 5
+}
+
+struct AtlasCameraSyncStatus {
+    let state: AtlasCameraSyncState
+    let continuous: Bool
+    let ready: Bool
+    let provisional: Bool
+    let archiveError: Bool
+    let offsetNanoseconds: Int64
+    let uncertaintyNanoseconds: UInt64
+    let ageNanoseconds: UInt64
+    let driftPpm: Double
+    let validationCorrelation: Double
+    let displayColored: UInt64
+    let mapVoxels: UInt64
+    let archiveColored: UInt64
+    let displayDrops: UInt64
+    let reason: String
+    let timestampNanoseconds: UInt64
+
+    var title: String {
+        let prefix = provisional ? "RGB provisional" : "RGB"
+        switch state {
+        case .disabled: return "\(prefix) · Sin sincronización activa"
+        case .waitingMotion: return "\(prefix) · Esperando movimiento para sincronizar"
+        case .synchronized: return ready ? "\(prefix) · Sincronización activa" : "\(prefix) · Esperando cámara"
+        case .stale: return "\(prefix) · Sincronización vencida"
+        case .reacquiring: return "\(prefix) · Recuperando sincronización"
+        case .error: return "\(prefix) · Error de sincronización"
+        }
+    }
 }
 
 struct AtlasMessageHeader {
@@ -107,6 +309,26 @@ struct LiveGeometrySnapshot {
     let surfaces: [LiveGeometrySurface]
 }
 
+enum ControlPointFrame: UInt32 { case slamLocal = 1, enuLocal = 2 }
+enum ControlPointState: UInt32 { case accepted = 1, validation = 2, rejected = 4 }
+struct GnssControlPoint {
+    let id: UInt32
+    let state: ControlPointState
+    let rtkFixed: Bool
+    let timestampNanoseconds: UInt64
+    let position: SIMD3<Float>
+    let sigmaHorizontalM: Float
+    let sigmaVerticalM: Float
+    let residualM: Float
+}
+struct GnssControlSnapshot {
+    var generation: UInt64 = 0
+    let sequence: UInt32
+    let timestampNanoseconds: UInt64
+    let coordinateFrame: ControlPointFrame
+    let points: [GnssControlPoint]
+}
+
 enum AtlasWireProtocol {
     static let magic: UInt32 = 0x534C_5441
     static let version: UInt16 = 1
@@ -117,9 +339,27 @@ enum AtlasWireProtocol {
     static let sourceHelloSize = 4
     static let pointCloudRgb: UInt32 = 1 << 1
     static let pointCloudWorldFrame: UInt32 = 1 << 0
+    static let pointCloudRgbProvisional: UInt32 = 1 << 2
     static let sensorStatusSlam: UInt32 = 1
     // A reserved subtype keeps old viewers compatible: they ignore this status.
     static let sensorStatusGeometry: UInt32 = 2
+    static let sensorStatusGnss: UInt32 = 3
+    static let sensorStatusCameraSync: UInt32 = 4
+    static let sensorStatusSlamPose: UInt32 = 5
+    static let sensorStatusStructuralReference: UInt32 = 6
+    static let sensorStatusLiveLoop: UInt32 = 7
+    static let sensorStatusReferenceGuidance: UInt32 = 8
+    static let sensorStatusReferenceWallMask: UInt32 = 9
+    static let wallMaskPrefixSize = 24
+    static let liveLoopFixedSize = 28
+    static let structuralReferenceFixedSize = 128
+    static let maximumStructuralReferenceMessageSize = 512
+    static let slamPoseSize = 40
+    static let cameraSyncFixedSize = 80
+    static let maximumCameraSyncReasonSize = 512
+    static let gnssPrefixSize = 16
+    static let gnssPointSize = 40
+    static let maximumControlPoints = 10_000
     static let geometryVersion: UInt16 = 1
     static let geometryFixedSize = 32
     static let geometrySurfaceSize = 84
@@ -130,6 +370,11 @@ enum AtlasWireProtocol {
     static let slamStatusVersion: UInt16 = 1
     static let slamStatusFixedSize = 24
     static let maximumPayloadSize = 16 * 1024 * 1024
+
+    /// ATCR image metadata: lens agreement does not certify the calibration.
+    static func cameraImageFlags(calibrationVerified: Bool, lensMatches: Bool, trackingNormal: Bool) -> UInt32 {
+        (calibrationVerified && lensMatches ? 1 : 0) | (trackingNormal ? 2 : 0) | (lensMatches ? 4 : 0)
+    }
 
     static func decodeSourceHello(_ data: Data, header: AtlasMessageHeader) -> AtlasStreamSourceKind? {
         guard header.version == version, header.type == .hello,
@@ -153,6 +398,32 @@ enum AtlasWireProtocol {
             guard payloadSize >= geometryFixedSize, payloadSize <= maximumGeometryPayloadSize,
                   elementCount <= maximumGeometrySurfaces else { return nil }
         }
+        if type == .sensorStatus && flags == sensorStatusGnss {
+            guard elementCount <= maximumControlPoints,
+                  payloadSize == gnssPrefixSize + elementCount * gnssPointSize else { return nil }
+        }
+        if type == .sensorStatus && flags == sensorStatusCameraSync {
+            guard elementCount == 1, payloadSize >= cameraSyncFixedSize,
+                  payloadSize <= cameraSyncFixedSize + maximumCameraSyncReasonSize else { return nil }
+        }
+        if type == .sensorStatus && flags == sensorStatusSlamPose {
+            guard elementCount == 1, payloadSize == slamPoseSize else { return nil }
+        }
+        if type == .sensorStatus && flags == sensorStatusStructuralReference {
+            guard elementCount == 1, payloadSize >= structuralReferenceFixedSize,
+                  payloadSize <= structuralReferenceFixedSize + maximumStructuralReferenceMessageSize else { return nil }
+        }
+        if type == .sensorStatus && flags == sensorStatusLiveLoop {
+            guard elementCount == 1, payloadSize >= liveLoopFixedSize,
+                  payloadSize <= liveLoopFixedSize + 512 else { return nil }
+        }
+        if type == .sensorStatus && flags == sensorStatusReferenceGuidance {
+            guard elementCount == 1, payloadSize == 16 || payloadSize == 40 else { return nil }
+        }
+        if type == .sensorStatus && flags == sensorStatusReferenceWallMask {
+            guard elementCount > 0, elementCount <= maximumPayloadSize / pointSize,
+                  payloadSize == wallMaskPrefixSize + (elementCount + 7) / 8 else { return nil }
+        }
         return AtlasMessageHeader(
             version: readUInt16(data, at: 4),
             type: type,
@@ -162,6 +433,51 @@ enum AtlasWireProtocol {
             elementCount: elementCount,
             flags: flags
         )
+    }
+
+    static func decodeReferenceWallMask(_ data: Data, header: AtlasMessageHeader) -> AtlasReferenceWallMask? {
+        let count = header.elementCount
+        guard header.version == version, header.type == .sensorStatus, header.flags == sensorStatusReferenceWallMask,
+              count > 0, count <= maximumPayloadSize / pointSize, header.payloadSize == data.count,
+              data.count == wallMaskPrefixSize + (count + 7) / 8, readUInt16(data, at: 0) == 1,
+              readUInt16(data, at: 2) == 0, readUInt32(data, at: 12) == 0 else { return nil }
+        let id = readUInt32(data, at: 8), time = readUInt64(data, at: 16)
+        let bits = data.subdata(in: wallMaskPrefixSize..<data.count)
+        let remainder = count % 8
+        guard id > 0, time > 0, bits.contains(where: { $0 != 0 }),
+              remainder == 0 || (bits.last! >> remainder) == 0 else { return nil }
+        return AtlasReferenceWallMask(cloudSequence: readUInt32(data, at: 4),
+                cloudTimestamp: header.timestampNanoseconds, pointCount: count,
+                referenceID: id, referenceTimestamp: time, bits: bits)
+    }
+
+    static func decodeControlPoints(_ data: Data, header: AtlasMessageHeader) -> GnssControlSnapshot? {
+        guard header.version == version, header.type == .sensorStatus, header.flags == sensorStatusGnss,
+              header.elementCount >= 0, header.elementCount <= maximumControlPoints,
+              data.count == gnssPrefixSize + header.elementCount * gnssPointSize,
+              data.count == header.payloadSize, readUInt16(data, at: 0) == 1,
+              readUInt16(data, at: 2) == 1,
+              let frame = ControlPointFrame(rawValue: readUInt32(data, at: 4)),
+              Int(readUInt32(data, at: 8)) == header.elementCount,
+              readUInt32(data, at: 12) == 0 else { return nil }
+        var ids = Set<UInt32>(), points = [GnssControlPoint]()
+        points.reserveCapacity(header.elementCount)
+        for index in 0..<header.elementCount {
+            let offset = gnssPrefixSize + index * gnssPointSize
+            let id = readUInt32(data, at: offset), flags = readUInt32(data, at: offset + 4)
+            let position = readVector(data, at: offset + 16)
+            let horizontal = readFloat(data, at: offset + 28), vertical = readFloat(data, at: offset + 32)
+            let residual = readFloat(data, at: offset + 36)
+            guard id > 0, ids.insert(id).inserted, flags & ~UInt32(15) == 0,
+                  let state = ControlPointState(rawValue: flags & 7), finite(position),
+                  horizontal.isFinite, horizontal >= 0, vertical.isFinite, vertical >= 0,
+                  residual.isFinite, residual >= 0 else { return nil }
+            points.append(GnssControlPoint(id: id, state: state, rtkFixed: flags & 8 != 0,
+                timestampNanoseconds: readUInt64(data, at: offset + 8), position: position,
+                sigmaHorizontalM: horizontal, sigmaVerticalM: vertical, residualM: residual))
+        }
+        return GnssControlSnapshot(sequence: header.sequence, timestampNanoseconds: header.timestampNanoseconds,
+                                   coordinateFrame: frame, points: points)
     }
 
     static func decodeSensorWarning(
@@ -205,6 +521,104 @@ enum AtlasWireProtocol {
             message: message,
             timestampNanoseconds: header.timestampNanoseconds
         )
+    }
+
+    static func decodeStructuralReference(_ data: Data, header: AtlasMessageHeader) -> AtlasStructuralReferenceStatus? {
+        guard header.version == version, header.type == .sensorStatus,
+              header.flags == sensorStatusStructuralReference, header.elementCount == 1,
+              header.payloadSize == data.count, data.count >= structuralReferenceFixedSize,
+              data.count <= structuralReferenceFixedSize + maximumStructuralReferenceMessageSize,
+              readUInt16(data, at: 0) == 1,
+              let stage = AtlasStructuralReferenceStage(rawValue: readUInt16(data, at: 2)),
+              Int(readUInt32(data, at: 28)) == data.count - structuralReferenceFixedSize,
+              let message = String(data: data.dropFirst(structuralReferenceFixedSize), encoding: .utf8)
+        else { return nil }
+        let rank = readUInt32(data, at: 12)
+        let held = readFloat(data, at: 16), required = readFloat(data, at: 20)
+        let probability = readFloat(data, at: 24)
+        let origin = readDoubleVector(data, at: 32)
+        let axes = (0..<3).map { readDoubleVector(data, at: 56 + $0 * 24) }
+        let renderOrigin = SIMD3<Float>(Float(origin.x), Float(origin.y), Float(origin.z))
+        let renderAxes = axes.map { SIMD3<Float>(Float($0.x), Float($0.y), Float($0.z)) }
+        guard rank <= 3, held.isFinite, held >= 0, required.isFinite, required >= 0,
+              probability.isFinite, (0...1).contains(probability),
+              origin.x.isFinite, origin.y.isFinite, origin.z.isFinite, finite(renderOrigin),
+              axes.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }), validAxes(renderAxes)
+        else { return nil }
+        let identifier = readUInt32(data, at: 4), count = readUInt32(data, at: 8)
+        guard (stage != .confirmed && stage != .revisit) || (identifier > 0 && count > 0 && rank > 0),
+              stage != .holding || required > 0 else { return nil }
+        return AtlasStructuralReferenceStatus(sequence: header.sequence,
+            timestampNanoseconds: header.timestampNanoseconds, stage: stage,
+            referenceID: identifier, referenceCount: count, observabilityRank: rank,
+            heldSeconds: held, requiredSeconds: required, wallProbability: probability,
+            message: message, origin: origin, axes: axes)
+    }
+
+    static func decodeReferenceGuidance(_ data: Data, header: AtlasMessageHeader) -> AtlasReferenceGuidance? {
+        guard header.version == version, header.type == .sensorStatus, header.flags == sensorStatusReferenceGuidance,
+              header.elementCount == 1, data.count == header.payloadSize, data.count == 16 || data.count == 40,
+              readUInt16(data, at: 0) == 1, let kind = AtlasReferenceGuidance.Kind(rawValue: data[2]),
+              data[3] == (data.count == 40 ? 1 : 0), header.timestampNanoseconds > 0 else { return nil }
+        let id = readUInt32(data, at: 4), views = readUInt32(data, at: 12)
+        guard id > 0, views <= 3 else { return nil }
+        let target = data.count == 40 ? readDoubleVector(data, at: 16) : nil
+        if let target, !finite(SIMD3<Float>(target)) { return nil }
+        return AtlasReferenceGuidance(kind: kind, secondaryViews: views, referenceID: id,
+            referenceSequence: readUInt32(data, at: 8), timestampNanoseconds: header.timestampNanoseconds,
+            target: target)
+    }
+
+    static func decodeLiveLoopStatus(_ data: Data, header: AtlasMessageHeader) -> AtlasLiveLoopStatus? {
+        guard header.version == version, header.type == .sensorStatus, header.flags == sensorStatusLiveLoop,
+              header.elementCount == 1, header.payloadSize == data.count,
+              data.count >= liveLoopFixedSize, data.count <= liveLoopFixedSize + 512,
+              readUInt16(data, at: 0) == 1, readUInt16(data, at: 2) <= 1,
+              Int(readUInt32(data, at: 24)) == data.count - liveLoopFixedSize,
+              let message = String(data: data.dropFirst(liveLoopFixedSize), encoding: .utf8) else { return nil }
+        return AtlasLiveLoopStatus(revision: readUInt64(data, at: 4), loopCount: readUInt64(data, at: 12),
+                                   message: message)
+    }
+
+    static func decodeSlamPose(_ data: Data, header: AtlasMessageHeader) -> AtlasSlamPose? {
+        guard header.version == version, header.type == .sensorStatus,
+              header.flags == sensorStatusSlamPose, header.elementCount == 1,
+              header.payloadSize == slamPoseSize, data.count == slamPoseSize,
+              readUInt16(data, at: 0) == 1, readUInt32(data, at: 4) == 0 else { return nil }
+        let flags = readUInt16(data, at: 2)
+        guard flags & ~UInt16(3) == 0, flags & 2 == 0 || flags & 1 != 0 else { return nil }
+        let coordinates = (0..<3).map { Double(bitPattern: readUInt64(data, at: 16 + $0 * 8)) }
+        guard coordinates.allSatisfy({ $0.isFinite }) else { return nil }
+        let position = SIMD3<Float>(Float(coordinates[0]), Float(coordinates[1]), Float(coordinates[2]))
+        guard finite(position) else { return nil }
+        return AtlasSlamPose(sequence: header.sequence, timestampNanoseconds: header.timestampNanoseconds,
+            segmentID: readUInt64(data, at: 8), position: flags & 1 != 0 ? position : nil,
+            isTracking: flags & 2 != 0)
+    }
+
+    static func decodeCameraSyncStatus(_ data: Data, header: AtlasMessageHeader) -> AtlasCameraSyncStatus? {
+        guard header.version == version, header.type == .sensorStatus, header.flags == sensorStatusCameraSync,
+              header.elementCount == 1, header.payloadSize == data.count,
+              data.count >= cameraSyncFixedSize,
+              data.count <= cameraSyncFixedSize + maximumCameraSyncReasonSize,
+              readUInt16(data, at: 0) == 1, let state = AtlasCameraSyncState(rawValue: data[2]),
+              data[3] & ~UInt8(15) == 0,
+              Int(readUInt32(data, at: 76)) == data.count - cameraSyncFixedSize,
+              let reason = String(data: data.dropFirst(cameraSyncFixedSize), encoding: .utf8)
+        else { return nil }
+        let flags = data[3], ready = flags & 2 != 0
+        let drift = Double(bitPattern: readUInt64(data, at: 28))
+        let correlation = Double(bitPattern: readUInt64(data, at: 36))
+        guard drift.isFinite, correlation.isFinite, (-1...1).contains(correlation),
+              !ready || state == .synchronized else { return nil }
+        return AtlasCameraSyncStatus(state: state, continuous: flags & 1 != 0, ready: ready,
+            provisional: flags & 4 != 0, archiveError: flags & 8 != 0,
+            offsetNanoseconds: Int64(bitPattern: readUInt64(data, at: 4)),
+            uncertaintyNanoseconds: readUInt64(data, at: 12), ageNanoseconds: readUInt64(data, at: 20),
+            driftPpm: drift, validationCorrelation: correlation,
+            displayColored: readUInt64(data, at: 44), mapVoxels: readUInt64(data, at: 52),
+            archiveColored: readUInt64(data, at: 60), displayDrops: readUInt64(data, at: 68),
+            reason: reason, timestampNanoseconds: header.timestampNanoseconds)
     }
 
     static func decodeGeometry(_ data: Data, header: AtlasMessageHeader) -> LiveGeometrySnapshot? {
@@ -328,6 +742,12 @@ enum AtlasWireProtocol {
 
     private static func readFloat(_ data: Data, at offset: Int) -> Float {
         Float(bitPattern: readUInt32(data, at: offset))
+    }
+
+    private static func readDoubleVector(_ data: Data, at offset: Int) -> SIMD3<Double> {
+        SIMD3<Double>(Double(bitPattern: readUInt64(data, at: offset)),
+                      Double(bitPattern: readUInt64(data, at: offset + 8)),
+                      Double(bitPattern: readUInt64(data, at: offset + 16)))
     }
 
     private static func readVector(_ data: Data, at offset: Int) -> SIMD3<Float> {

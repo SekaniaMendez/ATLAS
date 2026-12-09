@@ -11,6 +11,9 @@ struct TemporalCanvasConfig {
   uint32_t clearing_scans = 3;
   uint64_t evidence_window_ns = 2'000'000'000;
   uint64_t candidate_lifetime_ns = 2'000'000'000;
+  /// Budget for unconfirmed candidates plus provisional matching evidence.
+  /// Confirmed cells are bounded by the canvas block budget instead. Pressure
+  /// defers new candidates; it never discards stable geometry or aborts SLAM.
   size_t maximum_cells = 300'000;
   size_t maximum_rays_per_scan = 2'000;
   size_t maximum_steps_per_ray = 2'048;

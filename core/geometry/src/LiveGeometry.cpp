@@ -8,6 +8,7 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace atlas::geometry {
@@ -196,7 +197,7 @@ std::array<float, 3> packed(const Point& p) {
 }
 
 Surface make_surface(const std::vector<Point>& points, std::vector<size_t> indices,
-                      const LiveGeometryConfig& config) {
+                      const LiveGeometryConfig& config, const std::vector<size_t>& source_indices) {
   Surface surface;
   Plane plane;
   for (int iteration = 0; iteration < 4; ++iteration) {
@@ -225,6 +226,7 @@ Surface make_surface(const std::vector<Point>& points, std::vector<size_t> indic
     for (const auto& p : cell.points) {
       const double distance = plane.normal.dot(points[p.index] - plane.origin);
       squared_residual += distance * distance;
+      if (config.collect_support_indices) surface.support_indices.push_back(source_indices[p.index]);
       ++supported;
     }
   }
@@ -252,21 +254,23 @@ GeometrySnapshot extract_geometry(std::span<const sensors::LidarPoint> input, ui
   result.input_point_count = static_cast<uint32_t>(std::min(input.size(), static_cast<size_t>(UINT32_MAX)));
   result.truncated = input.size() > config.maximum_input_points;
   const size_t take = std::min(input.size(), config.maximum_input_points);
-  std::vector<Point> points;
-  points.reserve(take);
+  std::vector<size_t> source_indices;
+  source_indices.reserve(take);
   for (size_t i = 0; i < take; ++i) {
-    const auto& source = input[i * input.size() / take];
+    const size_t index = i * input.size() / take;
+    const auto& source = input[index];
     const Point p(source.x_m, source.y_m, source.z_m);
-    if (p.allFinite() && p.cwiseAbs().maxCoeff() <= 1e6) points.push_back(p);
+    if (p.allFinite() && p.cwiseAbs().maxCoeff() <= 1e6) source_indices.push_back(index);
   }
-  std::sort(points.begin(), points.end(), [](const Point& a, const Point& b) {
-    if (a.x() != b.x()) return a.x() < b.x();
-    if (a.y() != b.y()) return a.y() < b.y();
-    return a.z() < b.z();
+  const auto xyz = [&](size_t i) { return std::tie(input[i].x_m, input[i].y_m, input[i].z_m); };
+  std::sort(source_indices.begin(), source_indices.end(), [&](size_t a, size_t b) {
+    return xyz(a) < xyz(b) || (xyz(a) == xyz(b) && a < b);
   });
-  points.erase(std::unique(points.begin(), points.end(), [](const Point& a, const Point& b) {
-    return a == b;
-  }), points.end());
+  source_indices.erase(std::unique(source_indices.begin(), source_indices.end(),
+      [&](size_t a, size_t b) { return xyz(a) == xyz(b); }), source_indices.end());
+  std::vector<Point> points;
+  points.reserve(source_indices.size());
+  for (const size_t i : source_indices) points.emplace_back(input[i].x_m, input[i].y_m, input[i].z_m);
   std::vector<size_t> available(points.size());
   std::iota(available.begin(), available.end(), 0);
   uint64_t random = config.random_seed ? config.random_seed : 0x9e3779b97f4a7c15ULL;
@@ -285,7 +289,7 @@ GeometrySnapshot extract_geometry(std::span<const sensors::LidarPoint> input, ui
     const auto cells = cells_for(points, candidate, plane, config.surface_cell_size_m);
     for (auto& group : connected_support(cells)) {
       if (group.size() < config.minimum_support_points) continue;
-      auto surface = make_surface(points, std::move(group), config);
+      auto surface = make_surface(points, std::move(group), config, source_indices);
       if (!surface.indices.empty()) result.surfaces.push_back(std::move(surface));
     }
   }

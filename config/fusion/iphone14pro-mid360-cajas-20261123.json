@@ -1,0 +1,70 @@
+{
+  "schema": "atlas.fusion.continuous_mount.v1",
+  "device": "00008120-001629513E28C01E",
+  "lidar_clock": "unsynchronized",
+  "profile_id": "iphone14pro-mid360-cajas-20261123-preview-v1",
+  "catalog": {
+    "path": "apps/ios/ATLASViewer/ATLASViewer/Resources/iphone-mid360-calibrations-20261123-cajas.json",
+    "sha256": "41055d70b4a536093f68aaa2db941aa6e12628d4addb07267a0bdbc0def61ea1"
+  },
+  "clock_alignment_verified": false,
+  "spatial_calibration_verified": false,
+  "automatic_activation_allowed": false,
+  "held_out": {
+    "count": 8,
+    "median_px": 5.4547493811334,
+    "p95_px": 15.254986930098568,
+    "max_px": 19.389998690587404,
+    "rms_px": 8.380342420947763
+  },
+  "archived_sources": {
+    "candidate": {
+      "path": "output/calibration/2026-11-23-cajas/clock-01/candidate-clock.json",
+      "sha256": "1d45e3a062da656922c7ca79ca59058a4f0e27ea7fd81e275c2fd024a136d68e"
+    },
+    "session": {
+      "path": "output/calibration/2026-11-23-cajas/clock-01/session.json",
+      "sha256": "77ad8d111bd3f4304d038a99513d42f71fb194dde2a6932271e213796e538ce2"
+    },
+    "poses": {
+      "path": "output/calibration/2026-11-23-cajas/clock-01/camera/poses.jsonl",
+      "sha256": "9f747a2ba49bfb20dbb84abe664bf4aff57265bf0b03efb6512a8db2d267757f"
+    },
+    "camera_session": {
+      "path": "output/calibration/2026-11-23-cajas/clock-01/camera/session.json",
+      "sha256": "1627f61553338bcb41231c3ad3eeb8a47f362b122a5826d45c79ed1e4a92e22c"
+    },
+    "camera_complete": {
+      "path": "output/calibration/2026-11-23-cajas/clock-01/camera/complete.json",
+      "sha256": "13e9ee22ad19ee9f63d6326e4e41523e6f78a20cf108062e6f00ff055123d17d"
+    },
+    "gyro": {
+      "path": "output/calibration/2026-11-23-cajas/clock-01/imu-full/gyro.csv",
+      "sha256": "fbeab7a19616eaf6df2ed520941a1f5ec4c186bc9379e8a6dcac2d7aebcd6375"
+    },
+    "export_metadata": {
+      "path": "output/calibration/2026-11-23-cajas/clock-01/imu-full/metadata.json",
+      "sha256": "e887ea6b65eb64c0c950781f646866663abcf0a1e4b8f1413fb213aed4643cf7"
+    },
+    "export_manifest": {
+      "path": "output/calibration/2026-11-23-cajas/clock-01/imu-full/source_manifest.txt",
+      "sha256": "e46757e30a2cedafb3664a90b2f1f35b3268bcab05aad7203b0c88511dde747a"
+    },
+    "raw_capture": {
+      "path": "output/calibration/2026-11-23-cajas/clock-01/lidar/raw/events.atlas",
+      "sha256": "71ac4e744fe3c99eda8cbeebb2a8ee165d4d9cee84a0595d939338fdd16738f1"
+    },
+    "spatial_proposal": {
+      "path": "output/calibration/2026-11-23-cajas/propuesta-espacial.json",
+      "sha256": "2a6baa73fd0e893922afd1bad1e0b5b15371bbb6a5b02a613a125025a2383a37"
+    },
+    "spatial_observations": {
+      "path": "output/calibration/2026-11-23-cajas/observaciones-espaciales.json",
+      "sha256": "d25ed62638daf407000d6e14e5d88d45290c05f8ba1a77201a26e565a2c76e8e"
+    },
+    "historical_config": {
+      "path": "output/calibration/2026-11-23-cajas/rgb_preview.json",
+      "sha256": "2b27a79a6c3e787fbaa861088f15a84209f5c5b207c213be9f2e5cc18a1fd1bd"
+    }
+  }
+}

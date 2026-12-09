@@ -183,7 +183,7 @@ def record(client, destination, *, seconds=60, interval=1):
     except Exception as error:
         metadata["fatal_error"] = str(error)
         stop_reason = "error"
-        print(f"ATLAS GNSS · {error}", file=sys.stderr, flush=True)
+        print(f"ATLAS GNSS · Error fatal: {error}", file=sys.stderr, flush=True)
     finally:
         metadata.update(finished_utc=utc_now(), elapsed_s=time.monotonic() - started,
                         stop_reason=stop_reason,
@@ -222,7 +222,7 @@ def main(argv=None):
             destination = args.output
         return record(client, destination, seconds=args.seconds, interval=args.interval)
     except (ValueError, OSError) as error:
-        print(f"ATLAS GNSS · {error}", file=sys.stderr)
+        print(f"ATLAS GNSS · Error fatal: {error}", file=sys.stderr)
         return 2
 
 
