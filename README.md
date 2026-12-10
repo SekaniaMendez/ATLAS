@@ -4,10 +4,10 @@ ATLAS graba recorridos con el LiDAR Livox MID-360 y la IMU, integra cámara y GN
 
 ## Capturar en la Mac
 
-Desde la raíz del repositorio, con Anaconda instalado:
+Estas instrucciones se probaron con Miniconda y Conda 26.10 en macOS. Ejecutalas desde la raíz del repositorio.
 
 ```sh
-conda env create -f environment.yml
+conda create -n atlas-capture --override-channels -c conda-forge --file environment.yml
 conda activate atlas-capture
 git submodule update --init --recursive
 cmake --preset mac-release -DATLAS_ENABLE_LIVOX=ON -DATLAS_ENABLE_UI_STREAM=ON

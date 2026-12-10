@@ -7,10 +7,10 @@ girar el MID-360, mover el teléfono, cambiar de lente o modificar el soporte.
 
 ## Entorno y ejecución
 
-Desde la raíz del proyecto, con Python 3.12:
+El entorno de captura usa Python 3.11. Ejecutá estos comandos desde la raíz del proyecto.
 
 ```sh
-conda env create -f environment.yml
+conda create -n atlas-capture --override-channels -c conda-forge --file environment.yml
 conda activate atlas-capture
 python tools/calibration/solve_extrinsics.py \
   output/calibracion/observaciones.json --output output/calibracion/propuesta.json
