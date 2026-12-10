@@ -14,43 +14,9 @@ teléfono recibe una muestra de ocho millones y la Mac conserva todos los puntos
 Cada recorrido tiene su propio archivo. Si la transferencia falla, la ruta de
 la copia compacta en la Mac aparece en la terminal y en `session.json`.
 
-Para guardar también las fotos originales y las poses de ARKit para calibrar o
-reprocesar el recorrido, ejecuta `./startFusion.sh --save-camera-originals`.
-En ese modo, las capturas quedan en `ATLASCaptures` en el iPhone y el supervisor
-copia la carpeta a la Mac al terminar.
+El modo habitual conserva las fotos originales y las poses de ARKit y las copia a la Mac al terminar. Usá `--stream-only` para una salida con vista RGB sin archivo de originales. El índice de entrega es `atlas-session.json`. [Formato de sesión](CAPTURE_SESSION.md).
 
-## Prueba con una foto 360° de Insta360
-
-Con la ONE X2 encendida en modo **U-Disk**, abre `DCIM` desde la Mac. Exporta una
-foto con **Insta360 Studio → Exportar → Foto 360°** para obtener un JPG
-equirectangular completo de proporción 2:1. Usa una foto y una nube de la misma
-escena estática.
-
-En `alineacion.json`, coloca el centro de la cámara en metros en las coordenadas
-del mapa. Marca dos o más detalles que se reconozcan tanto en la foto como en la
-nube. Separa sus direcciones y mide sus píxeles desde la esquina superior izquierda
-del JPG a resolución completa. Estos valores ilustran el formato y deben
-sustituirse por los de la prueba:
-
-```json
-{
-  "center_m": [0.2, 0.1, 1.5],
-  "references": [
-    {"pixel": [3012, 1440], "map_m": [0.3, 2.4, 1.7]},
-    {"pixel": [4558, 1602], "map_m": [2.3, 0.2, 1.3]}
-  ]
-}
-```
-
-```sh
-build/calibration-venv/bin/python -m tools.fusion.colorize_panorama \
-  foto-360.jpg /ruta/a/lidar/mediciones.ply alineacion.json mapa-insta360.ply
-```
-
-El comando informa del error angular de las referencias y exporta los puntos
-que reciben color. La visibilidad se estima con la profundidad de los retornos
-LiDAR próximos en la imagen. Copia el PLY resultante a los documentos de ATLAS
-Viewer y ábrelo en **Mapa → Ajustes → Abrir mapa RGB guardado**.
+Con la cámara calibrada y las observaciones alineadas, la guía YOLO muestra la cobertura de los objetos visibles y filtra retornos asociados a personas. [Guía YOLO y alcance del filtrado](GUIA_YOLO.md).
 
 ## MID-360 por el puente Wi-Fi de una Raspberry Pi
 
@@ -74,7 +40,7 @@ Comprueba el enlace desde la Mac sin grabar:
 
 Para capturar con toda la cobertura horizontal del LiDAR, quita `--check` y añade
 `--lidar-view all`. El modo `./startAtlas.sh --lidar-wifi-bridge` también acepta
-ese puente y genera su visor de geometría cuando termina la captura. La Mac
+ese puente y guarda su nube PLY cuando termina la captura. La Mac
 ejecuta el SLAM y conserva los datos recibidos. Para validar el montaje, compara
 una captura breve por Wi-Fi con una por Ethernet y revisa la continuidad de la
 trayectoria y de los retornos. La ONE X2 puede grabar en su tarjeta durante ambas.
@@ -105,7 +71,7 @@ Para ubicar un logo, selecciona **Marcar rótulo** y toca puntos a lo largo del 
 
 Los polígonos, fotografías de referencia, medidas provisionales y soporte quedan vinculados por sector y marca de tiempo. La carpeta `objetos-en-vivo/observaciones` de la sesión conserva cada observación. `sectores-foto/sector-N/TIMESTAMP.pts` contiene sus retornos proyectados en registros little-endian de cinco números float32 (píxeles u, v y posición SLAM x, y, z en metros). Los puntos y caras del lado oculto quedan pendientes para trabajo posterior.
 
-El modo de clasificación usa el entorno `build/yolo-venv`, los activos de `build/yolo-assets` y el modelo del ensayo en `output/malla-fotografica/ensayo-tomas-tableros/modelo/tomas-tableros-s.pt`. Puedes seleccionar otro checkpoint de tomas con `--modelo-tomas`. La instalación local de YOLO se prepara con `tools/fusion/setup_survey_yolo.sh`. El clasificador utiliza el detector ajustado para ubicar las tomas y el original para tableros. Cuando ambos detectan la misma toma con suficiente solape utiliza el contorno original.
+El modo de clasificación usa el entorno Conda `atlas-capture`, los activos de `build/yolo-assets` y el modelo del ensayo en `output/malla-fotografica/ensayo-tomas-tableros/modelo/tomas-tableros-s.pt`. Puedes seleccionar otro checkpoint de tomas con `--modelo-tomas`. La instalación local de YOLO se prepara con `tools/fusion/setup_survey_yolo.sh`. El clasificador utiliza el detector ajustado para ubicar las tomas y el original para tableros. Cuando ambos detectan la misma toma con suficiente solape utiliza el contorno original.
 
 Para inspeccionar una captura guardada desde un navegador de la Mac, ejecuta `python3 tools/fusion/live_photo_server.py --sectors /ruta/a/sectores-foto` y abre la dirección indicada. Para verla en un iPad, añade `--bind IP_WIFI_DE_LA_MAC` usando la dirección de la interfaz compartida con el iPad.
 
@@ -121,68 +87,9 @@ Cada `sectores-foto/sector-N/sector.obj` se puede importar también en Blender e
 
 La exportación crea triángulos entre retornos cercanos que se proyectan sobre celdas vecinas de una misma foto. Añade parches de nuevas posiciones de cámara y omite caras cuyo centro ya está cubierto en la misma celda de 3,5 cm. Empieza otro sector tras un cambio de segmento de seguimiento, al alejarse más de 2 m del inicio del sector o tras ocho vistas. Cada sector puede contener varios objetos. La malla en vivo usa la resolución del flujo RGB. El refinamiento de contornos pequeños con los originales y la inspección desde fotos reservadas se realizan después del recorrido.
 
-### Reproducir una sesión y reunir los sectores
+### Procesar un recorrido guardado
 
-Para probar una sesión anterior que conserve RAW completo, originales de cámara, trayectoria SLAM y asociaciones en `lidar/rgb_archive.sqlite`, ejecuta desde la raíz:
-
-```sh
-cmake --build build/mac-release --target atlas_photo_replay
-build/calibration-venv/bin/python tools/fusion/replay_photo_sectors.py "$SESION" "$DESTINO_NUEVO"
-build/calibration-venv/bin/python tools/fusion/pack_photo_sectors.py "$DESTINO_NUEVO" "$DESTINO_NUEVO/recorrido.glb" --obj-zip "$DESTINO_NUEVO/recorrido-OBJ.zip"
-```
-
-La reproducción recorre el RAW hasta el marcador de cierre, estima el desfase provisional de relojes a partir de las asociaciones de esa sesión, interpola poses dentro de segmentos válidos y proyecta retornos próximos a cada exposición. Usa el mismo triangulador y agrupador que la captura en vivo. Trata todo el tramo con seguimiento disponible y guarda sus recuentos en `replay.json`. El GLB reúne una malla seleccionable por sector. El paquete OBJ mantiene el eje Z vertical y las unidades en metros. Para empaquetar una captura nueva también puedes pasar su carpeta `sectores-foto` directamente al empaquetador una vez terminada la adquisición.
-
-Para medir el procesamiento, añade `--benchmark synchronous` al comando de reproducción. `replay.json` incluye tiempos de preparación, lectura y proyección, y latencia del triangulador con escritura de OBJ, MTL y foto por vista publicada. Otra ejecución con `--benchmark live-queue` y un destino nuevo usa la cola asíncrona de captura. El tiempo de oferta en esta segunda ejecución mide la entrega al trabajador y la huella de archivos permite comparar qué fotos publicó cada modo. Ambas pruebas recorren el archivo a la máxima velocidad y usan la trayectoria guardada. La latencia de adquisición, sincronización, SLAM y visualización en el dispositivo requiere una medición con sensores conectados.
-
-Puedes comprobar en segundo plano que Blender recibe cada actualización, conserva las coordenadas UV y carga las fotos del material:
-
-```sh
-/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --python-exit-code 1 --python tests/fusion/check_blender_photo_sectors.py -- "$DESTINO_NUEVO"
-```
-
-### Reconstruir el recorrido fotográfico completo
-
-Después de copiar los originales del iPhone, ejecuta en la raíz de ATLAS:
-
-```sh
-./createPhotoRoute.sh output/fusion/20261123-141551-imj9rxax output/malla-fotografica/nueva-prueba
-```
-
-La sesión debe contener las fotos con poses ARKit, la calibración del montaje, el mapa `lidar/mediciones.ply` de un segmento, la trayectoria LiDAR y las asociaciones de reloj en `lidar/rgb_archive.sqlite`. El comando usa los entornos de cámara y geometría en `build/calibration-venv` y `build/structure-venv`. Estima las poses de cámara en el marco del mapa, reconstruye una superficie continua cerca de las mediciones y elige fotos con vista directa de cada zona. Al terminar publica en una carpeta nueva `recorrido.glb`, `recorrido-OBJ.zip`, `registro-camaras.npz` y los sectores con su informe en `superficies/report.json`.
-
-Si tienes detalles revisados de la **misma sesión**, añade `--details archivo.json`. Las rutas de sus archivos se resuelven desde ese JSON. Con cilindros revisados, el proceso busca fotos donde el fondo adyacente quede visible y corrige la textura que pudiera duplicar el objeto. Puedes reservar fotos con `--exclude-frames 679 1551 2651`. La reserva se aplica al registro y a la selección de texturas del recorrido automático. Los detalles externos conservan las fotos con las que se construyeron.
-
-Para ejecutar solo el registro de cámaras, usa el comando siguiente. Cada estimación utiliza el movimiento relativo de ARKit y anclas LiDAR de una ventana de seis segundos del mismo segmento. Las fotos reservadas pueden recibir una pose estimada sin emplearlas como anclas.
-
-```sh
-build/calibration-venv/bin/python tools/fusion/register_route_cameras.py "$SESION" poses-camara.npz
-```
-
-
-### Comprobación automática de las texturas desde otras vistas
-
-Al cerrar una sesión con `./startFusion.sh --sectores-foto`, la Mac espera a que termine la copia de las fotos y reconstruye la malla en `malla-fotografica/` dentro de la sesión. `./createPhotoRoute.sh SESION DESTINO_NUEVO` aplica la misma comprobación al reconstruir un recorrido guardado. El ajuste se realiza después de la captura.
-
-El proceso localiza superficies visibles en varias fotos, registra sus detalles y prepara materiales candidatos. Desde las poses de otras cámaras, compara las fotografías con la malla anterior y la exportada. Comprueba detalle, color y discontinuidades en el borde. Excluye las fotos de textura y de ajuste, separa selección y confirmación, y audita también posiciones intermedias, extremas o de otro paso. Si ninguna zona supera las tres fases, entrega la malla original. Si hay zonas aprobadas, vuelve a comprobar el conjunto que se entrega después de retirar las candidatas descartadas. Los detalles locales ya revisados conservan su material.
-
-El GLB se abre en Blender y el ZIP contiene el OBJ, MTL y las texturas. En `comprobacion/resumen.json` figuran los materiales publicados y los informes de cada ronda. En `comprobacion/vistas-*/` hay comparaciones fotográficas por zona. Una mejora de detalle expresa la reducción del error de intensidad en los bordes y las texturas. Las pruebas de color miden diferencias RGB. Ambas métricas comparan imágenes y dependen de la iluminación y de la posición de cámara disponible.
-
-Para verificar una malla guardada sin reconstruir el mapa, usa el siguiente comando desde la raíz de ATLAS.
-
-```sh
-python3 tools/fusion/verify_photo_route.py SESION RUTA_CON_POSES_Y_SECTORES DESTINO_NUEVO
-```
-
-Si las poses y los sectores están en una carpeta y la última edición del mismo modelo está en otra, añade `--model-dir CARPETA_CON_GLB_Y_OBJ`. Una lista de fotogramas en `reservas-externas.json` dentro de la ruta permite apartarlos para una comprobación externa. Para excluirlos también de una nueva reconstrucción inicial, indica los mismos números en `--exclude-frames`.
-
-Para repetir un ajuste local previamente revisado puedes usar las texturas, planos y polígonos de soporte de ese levantamiento. Las entradas del ensayo Subaru están en `output/malla-fotografica/recorrido-20261123-subaru/materiales`.
-
-```sh
-build/structure-venv/bin/python tools/fusion/apply_photo_patches.py \
-  RUTA_REFINADA/recorrido.glb SESION RUTA_REFINADA/registro-camaras.npz \
-  DESTINO_NUEVO MATERIAL_1/patch.json MATERIAL_2/patch.json --obj
-```
+Copiá la carpeta completa de captura al equipo de reconstrucción. El repositorio ATLAS-Reconstruction incluye el procesamiento fotográfico, el ensayo de alineación temporal, las comprobaciones de textura y la exportación a GLB. Los resultados se escriben fuera de la sesión original.
 
 ## Preparar y arrancar
 
@@ -345,7 +252,7 @@ La carpeta por defecto es `output/fusion/FECHA-HORA-identificador/`:
 | `gnss/session.json` | Épocas y estado del registro GNSS. |
 | `lidar/Mapa-*.ply` | Copia binaria para el visor del iPhone. |
 | `camera/` | En modo de grabación de originales, copia de la carpeta completa del iPhone: JPEG, JSON por imagen, `poses.jsonl`, calibración, manifiesto y `complete.json`. |
-| `logs/` | Diagnósticos independientes de LiDAR, GNSS y, cuando se solicita, georreferenciación. |
+| `logs/` | Diagnósticos independientes de LiDAR, GNSS y cámara. |
 
 La cámara incluye `mac_session_id` en su manifiesto. Antes de declarar la copia
 completa se comprueba que pertenece al recorrido, que existen las imágenes y sus
@@ -491,21 +398,7 @@ El visor geométrico de escritorio actual todavía ignora esos atributos RGB al
 reabrir un PLY. La vista en vivo del iPhone sí usa los colores.
 
 GNSS se registra como observaciones de control: no modifica el SLAM en vivo.
-Con una calibración GNSS medida se puede solicitar un ajuste al terminar:
-
-```sh
-./startFusion.sh --georeference-config config/gnss_calibracion_medida.json
-```
-
-El archivo se valida antes de capturar. El ajuste posterior sólo acepta épocas
-RTK FIX utilizables, correspondencia temporal medida, brazo de antena verificado
-y una trayectoria suficiente; reserva posiciones para comprobar residuos.
-Exporta una copia rígida en ENU y puntos especiales de control, conservando los
-originales. No corrige la deriva interna del mapa. Un código de proceso 0 no basta:
-el supervisor exige informe aceptado y los cuatro artefactos de salida.
-Consultar el contrato, los límites y la plantilla deliberadamente incompleta en
-[georreferenciación](GEOREFERENCE.md). Sin calibración no se inventan medidas ni se
-presenta la nube como georreferenciada.
+Con `--georeference-config RUTA_JSON` el supervisor guarda el perfil de montaje y relojes en la sesión. ATLAS-Reconstruction utiliza ese perfil con las observaciones GNSS y la trayectoria para evaluar el ajuste al marco geográfico.
 
 ## Verificación sin sensores
 

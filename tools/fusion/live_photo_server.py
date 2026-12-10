@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from threading import Lock, Thread
 from uuid import uuid4
 from urllib.parse import parse_qs, urlsplit
@@ -17,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 PORT = 47778
 ROOT = Path(__file__).resolve().parents[2]
 OUTLET_MODEL = ROOT / "output/malla-fotografica/ensayo-tomas-tableros/modelo/tomas-tableros-s.pt"
-YOLO_PYTHON = ROOT / "build/yolo-venv/bin/python"
+YOLO_PYTHON = Path(sys.executable)
 STATIC = Path(__file__).with_name("live_photo_viewer")
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"),
           "/viewer.js": ("viewer.js", "text/javascript; charset=utf-8")}

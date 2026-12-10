@@ -10,11 +10,11 @@ girar el MID-360, mover el teléfono, cambiar de lente o modificar el soporte.
 Desde la raíz del proyecto, con Python 3.12:
 
 ```sh
-python3.12 -m venv build/calibration-venv
-build/calibration-venv/bin/python -m pip install -r tools/calibration/requirements.txt
-build/calibration-venv/bin/python tools/calibration/solve_extrinsics.py \
+conda env create -f environment.yml
+conda activate atlas-capture
+python tools/calibration/solve_extrinsics.py \
   output/calibracion/observaciones.json --output output/calibracion/propuesta.json
-build/calibration-venv/bin/python -m unittest discover -s tests/calibration -p 'test_extrinsics.py' -v
+python -m unittest discover -s tests/calibration -p 'test_extrinsics.py' -v
 ```
 
 El archivo de salida debe ser nuevo y su directorio debe existir. No se
@@ -81,9 +81,9 @@ de comprobar lente `wide` en su `session.json`. Los nombres anteriores son sólo
 ejemplos: elegir las imágenes reales de cada intervalo después de revisarlas.
 
 ```sh
-build/calibration-venv/bin/python tools/calibration/prepare_workspace.py \
+python tools/calibration/prepare_workspace.py \
   output/calibracion/manifest.json --output output/calibracion/selector
-build/calibration-venv/bin/python -m http.server 8780 \
+python -m http.server 8780 \
   --bind 127.0.0.1 --directory output/calibracion/selector
 ```
 
@@ -226,7 +226,7 @@ al menos 12 segundos, suficiente variación angular y tracking ARKit normal;
 reserva el 35% final para comprobar el desfase calculado con el primer 65%.
 
 ```sh
-build/calibration-venv/bin/python tools/calibration/estimate_time_offset.py \
+python tools/calibration/estimate_time_offset.py \
   --poses output/calibracion/iphone \
   --gyro output/calibracion/intervalo-movimiento/gyro.csv \
   --output output/calibracion/propuesta-reloj.json

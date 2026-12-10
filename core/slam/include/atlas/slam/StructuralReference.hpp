@@ -13,7 +13,9 @@ struct StructuralReferenceStatus {
   uint64_t timestamp_ns = 0;
   ReferenceStage stage = ReferenceStage::Searching;
   uint32_t reference_id = 0, reference_count = 0, observability_rank = 0;
-  float held_seconds = 0, required_seconds = 8, wall_probability = 0;
+  float held_seconds = 0, required_seconds = 8;
+  /// Historical wire field. Geometry-based captures leave this at zero.
+  float wall_probability = 0;
   std::array<double, 3> origin{};
   std::array<double, 9> axes{1,0,0,0,1,0,0,0,1};
   std::string message = "Apoya el conjunto frente a una pared o esquina y espera seguimiento activo";
@@ -39,7 +41,7 @@ struct StructuralReferenceRecord {
   uint64_t support_updated_timestamp_ns = 0;
   std::array<double, 3> origin{}, wall_normal{};
   std::array<double, 9> axes{};
-  double wall_offset_m = 0, wall_probability = 0;
+  double wall_offset_m = 0;
   uint32_t independent_observations = 0;
   /// Only stable-plane samples in the map frame. Never a manufactured rectangle.
   std::vector<MapPoint> points;

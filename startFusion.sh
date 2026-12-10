@@ -5,4 +5,5 @@ ATLAS_FUSION_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd
 if [[ "${OSTYPE:-}" == darwin* && -d /Applications/Amphetamine.app ]]; then
     set -- --tapa-cerrada "$@"
 fi
-exec python3 "$ATLAS_FUSION_ROOT/tools/fusion/run_session.py" --iphone-rgb "$@"
+source "$ATLAS_FUSION_ROOT/scripts/capturePython.sh"
+exec "$ATLAS_CAPTURE_PYTHON" "$ATLAS_FUSION_ROOT/tools/fusion/run_session.py" --iphone-rgb "$@"

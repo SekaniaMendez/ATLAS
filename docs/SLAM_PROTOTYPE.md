@@ -49,31 +49,10 @@ Comprueba que la IP local configurada esté disponible y que los puertos
 principales estén libres antes de iniciar el SLAM. Si falta el enlace Ethernet,
 indica cómo revisarlo. Muestra la IP Wi-Fi de la Mac para conectar ATLASViewer.
 La app actualizada muestra además superficies y ejes locales en vivo, calculados
-por un hilo separado aproximadamente cada segundo. Los controles **Puntos /
-Superficies / Ejes** seleccionan capas; la vista es provisional y el modelo
-detallado se crea al terminar. Ver [geometría estructural](STRUCTURAL_GEOMETRY.md).
-`./startAtlas.sh --check` realiza solamente esas comprobaciones locales, sin
-arrancar el sensor ni crear archivos de sesión; no confirma que el LiDAR envíe
-datos. El script usa Python 3 y el ejecutable Release ya compilado.
+por un hilo separado aproximadamente cada segundo. Los controles **Puntos / Superficies / Ejes** seleccionan las capas de la vista en vivo.
+`./startAtlas.sh --check` comprueba la configuración de red antes de iniciar una sesión.
 
-Cada ejecución guarda al terminar con **Ctrl+C** una sesión en
-`output/fecha-hora-XXXXXX/`. Después del cierre del sensor reconstruye superficies
-y marcos de referencia, y crea `geometria/scene.glb`, `scene.json`, `quality.json`
-y `viewer.html`. También conserva `trayectoria.csv`, `slam_session.txt` y
-`session.json`. Espera a que la reconstrucción termine.
-
-El PLY intermedio `mediciones.ply` se retira únicamente si pasan los controles
-de cobertura, soporte geométrico, reducción de tamaño y estado del SLAM. Si no
-pasan, permanece como respaldo y `session.json` indica `needs_review`.
-`./startAtlas.sh --keep-source` conserva siempre el PLY y el archivo de voxels.
-Las capturas antiguas nunca se eliminan. La instalación inicial se hace con
-`./scripts/setupGeometry.sh` (Python 3.12; el entorno de esta Mac ya está preparado).
-Ver [geometría estructural](STRUCTURAL_GEOMETRY.md) para parámetros y límites.
-
-No hay límite de 90 segundos: la sesión continúa hasta detenerla o hasta un
-error. Este lanzador no graba paquetes crudos; para conservarlos, usar también
-`--record` en el comando manual que sigue. Sin conectar el equipo se puede
-reconstruir una captura anterior con `./createGeometry.sh output/SESION/mapa.ply`.
+Al pulsar **Ctrl+C**, ATLAS guarda el RAW LiDAR/IMU, la trayectoria, el PLY y el índice de la sesión en una carpeta nueva de `output/`. La malla final se genera en ATLAS-Reconstruction a partir de esa carpeta. Consulta el [formato de entrega](CAPTURE_SESSION.md).
 
 Con la red del sensor configurada y sin otro proceso usando sus puertos:
 

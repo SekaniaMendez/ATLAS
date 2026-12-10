@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start a SLAM session; Ctrl+C closes capture and exports compact geometry.
+# Capture MID-360 data and publish a portable session on shutdown.
 set -euo pipefail
 
 usage() {
@@ -7,21 +7,18 @@ usage() {
 Uso: ./startAtlas.sh [--keep-source] [--lidar-wifi-bridge] [--no-live-loop-closure] [--check | --help]
 
 Sin opciones: comprueba la red local e inicia el SLAM del MID-360.
-Al pulsar Ctrl+C crea geometría GLB, marcos JSON y un visor HTML en output/fecha-hora-XXXXXX/.
-El PLY intermedio se elimina solo tras validar el modelo y si la captura terminó sin errores.
-Si algo falla, conserva las mediciones para recuperar la sesión.
-El RAW LiDAR/IMU siempre se conserva para refinamiento posterior.
+Al pulsar Ctrl+C guarda RAW LiDAR/IMU, nube PLY, trayectoria y atlas-session.json
+en output/fecha-hora-XXXXXX/. Espera a que el sensor termine de escribir.
 Por defecto, el SLAM corrige la pose al verificar una revisita a una referencia estructural guardada.
-Mantén el equipo quieto hasta ver state=tracking. Espera a que termine la reconstrucción.
+Mantén el equipo quieto hasta ver state=tracking.
 
-  --keep-source  Conserva también el PLY y el archivo de voxels (necesario para etiquetar).
+  --keep-source  Guarda además el mapa de voxels para inspección posterior.
   --lidar-wifi-bridge    Recibe el MID-360 por el puente Ethernet a Wi-Fi de la Raspberry Pi.
   --no-live-loop-closure  Desactiva las correcciones por revisita y mantiene la guía de referencias.
   --live-loop-closure     Activa las correcciones por revisita (predeterminado).
   --check        Comprueba entorno, configuración, IP y puertos sin iniciar una sesión.
   --help         Muestra esta ayuda.
 
-Preparar el entorno de geometría: ./scripts/setupGeometry.sh
 HELP
 }
 
@@ -44,7 +41,6 @@ done
 ATLAS_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd -P)"
 ATLAS_PROBE="$ATLAS_ROOT/build/mac-release/apps/atlas_livox_probe"
 ATLAS_CONFIG="$ATLAS_ROOT/config/livox/mid360.json"
-ATLAS_GEOMETRY_PYTHON="$ATLAS_ROOT/build/structure-venv/bin/python"
 cd -- "$ATLAS_ROOT"
 
 if [[ ! -x "$ATLAS_PROBE" ]]; then
@@ -53,22 +49,9 @@ if [[ ! -x "$ATLAS_PROBE" ]]; then
     '  cmake --build --preset mac-release' >&2
   exit 1
 fi
-if ! command -v python3 >/dev/null 2>&1; then
-  printf 'Se necesita python3 para comprobar la configuración de red.\n' >&2
-  exit 1
-fi
-if [[ ! -x "$ATLAS_GEOMETRY_PYTHON" ]] || \
-    ! "$ATLAS_GEOMETRY_PYTHON" -c 'import open3d, numpy, scipy, shapely' >/dev/null 2>&1; then
-  printf '%s\n' 'Falta el entorno de geometría. Prepáralo antes de capturar:' \
-    "  $ATLAS_ROOT/scripts/setupGeometry.sh" >&2
-  exit 1
-fi
-if [[ ! -f "$ATLAS_ROOT/tools/structure/analyze.py" || ! -f "$ATLAS_ROOT/tools/structure/run_session.py" ]]; then
-  printf 'Faltan los programas de reconstrucción en tools/structure/.\n' >&2
-  exit 1
-fi
+source "$ATLAS_ROOT/scripts/capturePython.sh"
 # Share the Ethernet/link/route/ping/port checks with startFusion.sh.
-python3 - "$ATLAS_CONFIG" "$ATLAS_PROBE" "$ATLAS_LIDAR_WIFI_BRIDGE" <<'PY'
+"$ATLAS_CAPTURE_PYTHON" - "$ATLAS_CONFIG" "$ATLAS_PROBE" "$ATLAS_LIDAR_WIFI_BRIDGE" <<'PY'
 from pathlib import Path
 import sys
 sys.path.insert(0, "tools/fusion")
@@ -102,8 +85,8 @@ if "$ATLAS_CHECK_ONLY"; then
 fi
 
 # The supervisor forwards Ctrl+C to the probe's own process group, waits for its
-# export, then starts geometry reconstruction. It never captures during --check.
+# final files and publishes the session manifest.
 if "$ATLAS_KEEP_SOURCE"; then
-  exec python3 "$ATLAS_ROOT/tools/structure/run_session.py" --root "$ATLAS_ROOT" --keep-source "$ATLAS_LOOP_OPTION"
+  exec "$ATLAS_CAPTURE_PYTHON" "$ATLAS_ROOT/tools/capture/run_session.py" --root "$ATLAS_ROOT" --keep-source "$ATLAS_LOOP_OPTION"
 fi
-exec python3 "$ATLAS_ROOT/tools/structure/run_session.py" --root "$ATLAS_ROOT" "$ATLAS_LOOP_OPTION"
+exec "$ATLAS_CAPTURE_PYTHON" "$ATLAS_ROOT/tools/capture/run_session.py" --root "$ATLAS_ROOT" "$ATLAS_LOOP_OPTION"

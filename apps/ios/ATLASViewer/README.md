@@ -109,7 +109,7 @@ To test from saved measurements without starting the Livox SDK:
 
 Connect the app to the Mac as usual. The preview simulates advancing capture
 timestamps; `--exercise-clears` adds empty/lost/recovery transitions. It leaves
-the original file untouched. See [structural geometry](../../../docs/STRUCTURAL_GEOMETRY.md)
+the original file untouched. See the structural geometry guide in ATLAS-Reconstruction
 for limits, installation and reproducible tests.
 
 ## Controls
@@ -211,8 +211,7 @@ superficies y ejes; conexión, calibración y grabación están en **Ajustes**.
 La cámara ya no arranca al abrir la app: se activa expresamente desde
 **Mapa → Ajustes → Cámara**. Ver el mapa y etiquetar no requiere cámara.
 
-**Etiquetar** abre el editor de capturas guardadas en la Mac. Desde la raíz del
-proyecto ejecuta:
+**Etiquetar** abre el editor de capturas guardadas en la Mac. Desde el repositorio ATLAS-Reconstruction, con su entorno Conda activo, ejecuta:
 
 ```sh
 ./startLabeling.sh --lan
@@ -264,7 +263,7 @@ su pantalla. En un dispositivo nuevo puede ser necesario confiar en el perfil en
 **Ajustes → General → VPN y gestión de dispositivos → perfil del desarrollador →
 Confiar** y permitir el acceso a la red local.
 
-Consulta [Etiquetado semántico](../../../docs/SEMANTIC_LABELING.md) para revisión,
+Consulta la guía de etiquetado semántico de ATLAS-Reconstruction para revisión,
 exportación, límites de los grupos y conservación de futuras capturas con
 `./startAtlas.sh --keep-source`.
 

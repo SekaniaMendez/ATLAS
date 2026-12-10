@@ -45,6 +45,23 @@ slam::ReferenceObservation observation(uint64_t tick, bool still=true) {
 void confirm(slam::StructuralReferenceTracker& t, const geometry::GeometrySnapshot& s, uint64_t start=0) {
   for(uint64_t i=start;i<=start+16;++i)t.consume(observation(i),s);
 }
+void primary_plane_needs_measured_support() {
+  for (unsigned invalid=0; invalid<4; ++invalid) {
+    auto geometry=scene(false);
+    auto observation_window=observation(0);
+    auto& plane=geometry.surfaces.front();
+    switch (invalid) {
+      case 0: plane.rmse_m=.03; break;
+      case 1: plane.vertices.clear(); break;
+      case 2: plane.support_count=79; break;
+      case 3: observation_window.points.clear(); break;
+    }
+    slam::StructuralReferenceTracker tracker;
+    tracker.consume(observation_window,geometry);
+    check(tracker.status().stage==slam::ReferenceStage::Searching,
+          "A plane without enough measured support started a reference");
+  }
+}
 void current_wall_support() {
   const slam::SparseVoxelMap canvas({.voxel_size_m=.05});
   slam::StructuralReferenceTracker tracker(.05);
@@ -407,6 +424,7 @@ void verified_tracking_recovery() {
 }
 }
 int main() {
+  primary_plane_needs_measured_support();
   current_wall_support();
   handheld_imu_limits();paused_candidates();measured_face_limit();retained_partial_planes();verified_tracking_recovery();intermittent_second_wall();
   slam::StructuralReferenceTracker t;confirm(t,scene());
@@ -506,7 +524,7 @@ int main() {
   slam::StructuralReferenceTracker no_gravity;
   for(uint64_t i=0;i<40;++i){auto o=observation(i);o.gravity_aligned=false;no_gravity.consume(o,scene());}
   check(no_gravity.records().empty(),"unverified gravity confirmed frame");
-  // Exercise the actual extractor/NN/background service with nonoverlapping
+  // Exercise the actual extractor and background service with nonoverlapping
   // multi-scan windows, not only the tracker's hand-supplied plane fixtures.
   slam::StructuralReferenceService service(true);
   std::vector<slam::MapPoint> dense;
@@ -526,14 +544,14 @@ int main() {
       check(service.status().timestamp_ns==o.pose.timestamp.nanoseconds,"reference worker did not process full window");
       check(service.status().reference_id==1,"first and subsequent geometry windows must identify the prospective reference");
       std::cerr<<"worker t="<<tick<<" stage="<<unsigned(service.status().stage)<<" held="<<service.status().held_seconds
-               <<" p="<<service.status().wall_probability<<" rank="<<service.status().observability_rank
+               <<" rank="<<service.status().observability_rank
                <<" message="<<service.status().message<<'\n';
       if(tick<104)check(service.records().empty(),"worker confirmed before eight seconds of independent evidence");
     }
   }
   service.finish();
   check(service.records().size()==1 && service.records()[0].observability_rank==3,
-        "actual dense scan extractor/NN never confirmed stationary corner");
+        "actual dense scan extractor never confirmed stationary corner");
   check(service.records()[0].independent_observations==5,"multi-scan windows were counted more than once");
   slam::StructuralReferenceService interrupted(true);
   for(uint64_t tick=0;tick<42;++tick) {

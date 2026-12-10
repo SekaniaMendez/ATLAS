@@ -27,12 +27,11 @@ conserva el progreso. Al volver al mismo sector dentro de 15 segundos, la Mac co
 su geometría antes de reanudar. Si corresponde a otro lugar, comienza una nueva toma.
 El estado **guardada** confirma que la referencia se añadió al recorrido.
 
-**Modelo de pared · puntuación** indica la puntuación provisional que el modelo
-da a una cara vertical. Puede corresponder a una pared o a un pilar. La Mac decide
-si hay geometría y estabilidad suficientes para guardar la referencia. Una pared
-sola deja direcciones sin determinar: **Referencia parcial guardada** y
-**observabilidad 1/3 o 2/3** no significan que la posición esté determinada en todas
-las direcciones. Al volver a un piso y una pared reconocibles, el ajuste 2/3
+La Mac identifica caras verticales a partir de la superficie medida, su extensión,
+el número de retornos y el error del ajuste al plano. La cara puede pertenecer
+a una pared o a un pilar. La referencia se guarda cuando su geometría se mantiene
+estable en varias observaciones. **Observabilidad 1/3 o 2/3** indica cuántas
+direcciones quedan medidas por los planos de la referencia. Al volver a un piso y una pared reconocibles, el ajuste 2/3
 corrige la altura y la distancia a la pared. El desplazamiento a lo largo de
 la pared conserva el valor del seguimiento. El visor indica el rango y el ID de
 la última corrección aplicada. Una referencia 3/3 sigue siendo local al mapa SLAM.

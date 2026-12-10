@@ -16,7 +16,7 @@ import socket
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "structure"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "capture"))
 from local_network import local_addresses
 from lidar_network import check_lidar_link, LidarNetworkError
 
@@ -40,7 +40,7 @@ def check_dependencies(root: Path) -> dict:
 
 
 def check_probe_options(probe: Path, root: Path, require_ui: bool = False, require_photo_sectors: bool = False,
-                        require_photo_returns: bool = False) -> None:
+                        require_photo_returns: bool = False, require_semantic_guide: bool = False) -> None:
     try:
         help_result = subprocess.run([str(probe), "--help"], cwd=root,
                                      stdin=subprocess.DEVNULL, capture_output=True,
@@ -56,6 +56,8 @@ def check_probe_options(probe: Path, root: Path, require_ui: bool = False, requi
         required.add("--photo-sectors")
     if require_photo_returns:
         required.add("--photo-returns")
+    if require_semantic_guide:
+        required.add("--semantic-guide")
     missing = sorted(required - advertised)
     if help_result.returncode != 0 or missing:
         reason = "faltan " + ", ".join(missing) if missing else "falló --help"

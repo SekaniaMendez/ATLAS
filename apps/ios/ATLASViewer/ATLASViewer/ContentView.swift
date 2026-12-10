@@ -494,9 +494,6 @@ struct ContentView: View {
                         .font(.caption2)
                         .foregroundStyle(color)
                 }
-                Text("Modelo de pared · puntuación \(status.wallProbability, specifier: "%.2f")")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
             if let status, status.hasVisibleFrame && (status.stage == .confirmed || status.stage == .revisit) {
                 Text("Referencia \(status.referenceID) · observabilidad \(status.observabilityRank)/3\(status.observabilityRank < 3 ? " · parcial" : " · local")")

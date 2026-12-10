@@ -19,6 +19,7 @@ set(ATLAS_CORE_SOURCES
   slam/src/RegistrationChangeFilter.cpp
   slam/src/CameraColorizer.cpp
   slam/src/ContinuousCameraSync.cpp
+  slam/src/SemanticGuide.cpp
   slam/src/LivePhotoSectors.cpp
   slam/src/CameraRgbStorage.cpp
   slam/src/CameraPreviewArchive.cpp

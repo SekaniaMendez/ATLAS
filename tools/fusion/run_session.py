@@ -22,11 +22,13 @@ import time
 import uuid
 from urllib.error import HTTPError, URLError
 
+from semantic_capture import semantic_capture
 from device_control import DeviceControl, DeviceError
 from closed_lid import check_amphetamine, closed_lid
 from preflight import check_dependencies, check_local_network, check_probe_options, validate_camera_alignment
 from capture_diagnostics import read_gnss_failure, read_lidar_failure, read_slam_failure
 from local_network import wifi_addresses
+from session_manifest import save_configs, verify_slam_capture, write_manifest
 from live_photo_server import OUTLET_MODEL, YOLO_PYTHON, PORT as PHOTO_VIEWER_PORT, capture_viewer
 from rgb_preview import validate_preview, preview_arguments
 
@@ -561,67 +563,6 @@ def summarize_gnss(session, previous, now):
     return metadata, previous, stale
 
 
-def validate_georeference_config(path):
-    if not path.is_file():
-        raise RuntimeError("No existe el archivo de calibración GNSS.")
-    interpreter = ROOT / "build/calibration-venv/bin/python"
-    if not interpreter.is_file():
-        raise RuntimeError("Falta build/calibration-venv; consulta tools/calibration/README.md.")
-    result = subprocess.run([str(interpreter), str(ROOT / "tools/gnss/georeference.py"),
-                             "--check-calibration", str(path.resolve())],
-                            capture_output=True, text=True, timeout=30)
-    if result.returncode:
-        detail = (result.stderr or result.stdout).strip()[-1800:]
-        raise RuntimeError("Calibración GNSS incompleta o inválida: " + detail)
-
-
-def postprocess(args, session, status):
-    if args.georeference_config:
-        interpreter = ROOT / "build/calibration-venv/bin/python"
-        if not interpreter.exists():
-            raise RuntimeError("Falta build/calibration-venv; consulta tools/calibration/README.md.")
-        command = [str(interpreter), str(ROOT / "tools/gnss/georeference.py"),
-                   "--fixes", str(session / "gnss/fixes.csv"),
-                   "--trajectory", str(session / "lidar/trayectoria.csv"),
-                   "--cloud", str(session / "lidar/mediciones.ply"),
-                   "--calibration", str(args.georeference_config.resolve()),
-                   "--output", str(session / "georeference")]
-        with (session / "logs/georeference.log").open("x") as log:
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
-        status["georeference_exit"] = result.returncode
-        report = safe_json(session / "georeference/georeference.json")
-        outputs = ("cloud_enu.ply", "trajectory_enu.csv", "control_points.csv", "control_points_enu.csv")
-        status["georeferenced_lidar"] = (result.returncode == 0
-            and report.get("status") == "georeferenced"
-            and report.get("georeferenced_lidar") is True
-            and all((session / "georeference" / name).is_file()
-                    and (session / "georeference" / name).stat().st_size > 0 for name in outputs))
-        if not status["georeferenced_lidar"]:
-            raise RuntimeError("El ajuste GNSS no pasó la validación; se conservan los originales. "
-                               "Consulta logs/georeference.log.")
-
-
-def finish_photo_route(session, status):
-    target = session / 'malla-fotografica'
-    if status['camera']['state'] != 'copied' or not (session/'lidar/mediciones.ply').is_file():
-        status['photo_route'] = {'state': 'missing_inputs', 'directory': str(target)}
-        announce("No se pudo iniciar la comprobación fotográfica. Se necesitan el mapa y los originales copiados.")
-        return
-    status['photo_route'] = {'state': 'processing', 'directory': str(target)}
-    write_json(session/'session.json', status)
-    announce("Comprobando la malla fotográfica con otras vistas del recorrido…")
-    try:
-        subprocess.run([sys.executable, ROOT/'tools/fusion/create_photo_route.py', session, target], check=True)
-        summary = json.loads((target/'comprobacion/resumen.json').read_text())
-        status['photo_route'].update(state='verified', applied=summary['aplicados'])
-        announce(f"Malla y comparación fotográfica guardadas en {target}")
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, KeyboardInterrupt) as exc:
-        status['photo_route'].update(state='unfinished', error=str(exc))
-        status['state'] = 'partial'
-        status['errors'].append(f"La comprobación fotográfica quedó pendiente. Puede repetirse con createPhotoRoute.sh y la sesión {session}.")
-        announce(status['errors'][-1])
-
-
 def run_session(args, paths, network, alignment, device, preview=None):
     session_id = str(uuid.uuid4())
     if args.output:
@@ -649,7 +590,10 @@ def run_session(args, paths, network, alignment, device, preview=None):
         status["rgb_preview_state"] = "requested_display_only_unverified"
         status["rgb_export"] = {"state": "requested", "file": str(session / "lidar/modelo_rgb_provisional.ply")}
     status_path = session / "session.json"
+    save_configs(session, livox=paths["config"], rgb_profile=args.rgb_preview_config,
+                 camera_alignment=args.camera_alignment, georeference=args.georeference_config)
     write_json(status_path, status)
+    write_manifest(session, status, fusion=True)
     announce(f"\nATLAS · Sesión conjunta: {session}")
     announce("Mantén el conjunto quieto hasta ver Seguimiento activo en el iPhone.")
     if args.photo_sectors:
@@ -676,7 +620,7 @@ def run_session(args, paths, network, alignment, device, preview=None):
     lidar_started = None
     weights = args.modelo_tomas if args.classify_live else None
     mobile_viewer = photo_viewer(session, status, network, args.viewer_host, weights) if args.photo_sectors else nullcontext()
-    with Children() as children, mobile_viewer:
+    with Children() as children, mobile_viewer, semantic_capture(session, enabled=bool(preview and device)) as semantic_dir:
         def start_camera():
             nonlocal camera_requested
             device.launch()
@@ -695,12 +639,16 @@ def run_session(args, paths, network, alignment, device, preview=None):
                 status["camera"]["confirmed_rgb_profile_id"] = ack["rgb_preview_profile_id"]
                 if preview.get("observed_rgb_only") and ack.get("observed_rgb_only") is not True:
                     raise RuntimeError("ATLAS Viewer no confirmó la vista de sólo puntos con RGB. Actualiza la app y repite.")
+            if not stream_only and ack.get("stream_only") is True:
+                raise RuntimeError("El iPhone sólo está transmitiendo; se solicitaron originales y poses.")
             if stream_only and ack.get("stream_only") is not True:
                 raise RuntimeError("ATLAS Viewer no confirmó la transmisión sin grabar. Actualiza la app.")
             status["camera"]["ack"] = ack
             status["camera"]["state"] = "recording"
             announce("Cámara 1× transmitiendo RGB en vivo." if stream_only else "Cámara 1× grabando · guarda JPEG y poses en el iPhone.")
         try:
+            if semantic_dir:
+                check_probe_options(paths["probe"], ROOT, require_semantic_guide=True)
             if not args.without_gnss:
                 command = gnss_command(paths, session, args)
                 status["commands"]["gnss"] = command
@@ -713,6 +661,8 @@ def run_session(args, paths, network, alignment, device, preview=None):
                 # old profile as the first frame of the new preview session.
                 start_camera()
             command = session_probe_command(paths, session, args, alignment, preview)
+            if semantic_dir:
+                command += ["--semantic-guide", str(semantic_dir)]
             if alignment and time.time() >= alignment["valid_until_unix_s"]:
                 raise RuntimeError("La alineación RGB caducó durante el arranque.")
             status["commands"]["lidar"] = command
@@ -911,22 +861,22 @@ def run_session(args, paths, network, alignment, device, preview=None):
                     status["errors"].append(f"La copia al iPhone falló. Mapa disponible en {export['phone_file']}: {error}")
             if not args.without_gnss:
                 status["gnss_summary"] = safe_json(session / "gnss/session.json")
+            if not status["errors"] and "capturing_started_utc" in status:
+                try:
+                    verify_slam_capture(session / "lidar")
+                except (OSError, ValueError) as error:
+                    status["errors"].append("Datos SLAM incompletos: " + str(error))
             status["finished_utc"] = datetime.now(timezone.utc).isoformat()
             status["state"] = ("partial" if status["errors"] else "recorded"
                                if "capturing_started_utc" in status else "cancelled")
             save_shutdown_status(status_path, status)
-    if status["state"] == "recorded" and args.georeference_config:
-        try:
-            announce("Ajustando la nube con los puntos de control GNSS…")
-            postprocess(args, session, status)
-        except (OSError, ValueError, RuntimeError, KeyboardInterrupt) as error:
-            status["errors"].append(str(error) or "Ajuste interrumpido.")
-            status["state"] = "partial"
-            announce("ATLAS: " + status["errors"][-1])
-        write_json(status_path, status)
-    if args.photo_sectors and status['state'] != 'cancelled':
-        finish_photo_route(session, status)
-        write_json(status_path, status)
+    try:
+        write_manifest(session, status, fusion=True)
+    except (OSError, ValueError) as error:
+        status["state"] = "partial"
+        status["errors"].append("No se pudo cerrar atlas-session.json: " + str(error))
+        save_shutdown_status(status_path, status)
+        write_manifest(session, status, fusion=True)
     announce(f"Datos conservados: {session}\nEstado: {status['state']}")
     for error in status["errors"]:
         announce("Error: " + error)
@@ -954,19 +904,22 @@ def arguments(argv=None):
     parser.add_argument("--lidar-height-m", type=float, help="Altura medida del origen LiDAR sobre el suelo, en metros.")
     parser.add_argument("--camera-alignment", type=Path, help="Alineación temporal RGB verificada y vigente; nunca una propuesta sin validar.")
     parser.add_argument("--sectores-foto", dest="photo_sectors", action="store_true",
-                        help="Crear sectores en vivo, verlos en Safari, copiar los JPEG y verificar la malla al terminar.")
+                        help="Crear sectores en vivo, verlos en Safari y guardar los JPEG.")
     parser.add_argument("--clasificar-en-vivo", dest="classify_live", action="store_true",
                         help="Mostrar tomas, tableros y cobertura LiDAR en el visor. Activa --sectores-foto.")
     parser.add_argument("--modelo-tomas", type=Path, default=OUTLET_MODEL, help="Checkpoint de tomas segmentadas.")
-    parser.add_argument("--save-camera-originals", action="store_true",
-                        help="Guardar también fotos JPEG y poses en el iPhone y copiarlas a la Mac al terminar.")
+    originals = parser.add_mutually_exclusive_group()
+    originals.add_argument("--save-camera-originals", action="store_true",
+                           help="Guardar originales JPEG y poses en la Mac al terminar (predeterminado con cámara).")
+    originals.add_argument("--stream-only", action="store_true",
+                           help="Transmitir RGB en vivo y omitir la copia de originales del iPhone.")
     parser.add_argument("--rgb-preview", action="store_true", help="Mostrar RGB provisional y guardar una copia coloreada aparte, sin afectar el filtro.")
     parser.add_argument("--iphone-rgb", action="store_true", help="Usar el perfil del montaje iPhone 14 Pro + MID-360, mostrar y exportar sólo RGB observado (predeterminado en startFusion.sh).")
     parser.add_argument("--without-rgb-preview", action="store_true", help="Grabar cámara y LiDAR para calibración sin aplicar el perfil de color.")
     parser.add_argument("--rgb-preview-config", type=Path, help="Perfil provisional existente; su transformación se conserva y el reloj se mide de nuevo durante esta sesión.")
     parser.add_argument("--rgb-fixed-sync", action="store_true", help="Modo antiguo: reutilizar medición con caducidad de 15 min. Por defecto se sincroniza continuamente.")
     parser.add_argument("--rgb-display-voxels", type=int, default=2_000_000, help="Presupuesto de color en RAM para el visor; el archivo en disco no tiene este límite.")
-    parser.add_argument("--georeference-config", type=Path, help="Montaje, reloj y referencias GNSS medidos; ajusta la nube al terminar.")
+    parser.add_argument("--georeference-config", type=Path, help="Guardar el JSON de montaje, reloj y referencias GNSS para el procesamiento posterior.")
     gnss = parser.add_mutually_exclusive_group()
     gnss.add_argument("--without-gnss", action="store_true", help="Capturar sin GNSS.")
     gnss.add_argument("--with-gnss", action="store_true", help="Exigir el receptor Z1 antes de iniciar la captura.")
@@ -1003,10 +956,13 @@ def arguments(argv=None):
     if args.photo_sectors:
         if args.without_camera or not args.rgb_preview or args.camera_alignment:
             parser.error("--sectores-foto requiere la cámara con RGB provisional del montaje.")
-        args.save_camera_originals = True
+        if args.stream_only:
+            parser.error("--sectores-foto requiere guardar originales de cámara.")
     if args.save_camera_originals and args.without_camera:
         parser.error("--save-camera-originals requiere cámara.")
-    args.stream_only = args.iphone_rgb and args.rgb_preview and not args.save_camera_originals
+    if args.stream_only and not args.rgb_preview:
+        parser.error("--stream-only requiere RGB provisional.")
+    args.save_camera_originals = not (args.without_camera or args.stream_only)
     args.auto_gnss = (args.iphone_rgb and args.rgb_preview and not args.without_gnss and not args.with_gnss
                       and not args.georeference_config and args.gnss_host == "192.168.10.12" and args.gnss_port == 80)
     if not math.isfinite(args.lidar_min_range) or not .1 <= args.lidar_min_range <= 5:
@@ -1049,7 +1005,8 @@ def main(argv=None):
         if args.output and args.output.exists():
             raise RuntimeError("La carpeta de salida ya existe; elige una nueva.")
         if args.georeference_config:
-            validate_georeference_config(args.georeference_config)
+            if not safe_json(args.georeference_config):
+                raise RuntimeError("No se pudo leer el perfil JSON de georreferenciación.")
         if args.dry_run:
             destination = args.output or Path("output/fusion/NUEVA_SESION")
             announce(json.dumps({"lidar": session_probe_command(paths, destination, args, alignment, preview),

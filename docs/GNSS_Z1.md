@@ -4,7 +4,7 @@ ATLAS puede registrar las posiciones del Z1 por la consulta de lectura que usa
 su panel web. Se verificó con un Z1 en modo **Rover**, firmware **V4.2.0.3** y
 firmware GNSS **R4.10Build14208**, conectado por Wi-Fi a la Mac. El registrador
 recibe y conserva observaciones sin aplicar anclas por defecto. Ya existe un
-[posprocesado de georreferencia](GEOREFERENCE.md) que ajusta rumbo y posición de
+posprocesado de georreferencia en el repositorio ATLAS-Reconstruction que ajusta rumbo y posición de
 una copia de la nube cuando el montaje, relojes y referencia geodésica están
 verificados y la captura supera sus controles de validación.
 
@@ -132,7 +132,7 @@ antiguas de `output/` no contienen un registro GNSS simultáneo.
 ## Pruebas
 
 ```sh
-build/calibration-venv/bin/python -m unittest discover -s tests/gnss -v
+python -m unittest discover -s tests/gnss -v
 ```
 
 El entorno indicado incluye NumPy/SciPy para las pruebas del posprocesado;

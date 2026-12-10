@@ -1,25 +1,15 @@
 #!/bin/sh
-# Install the pinned survey detector and model weights under the ATLAS build tree.
+# Verify the active Conda detector and stage checked model weights for field use.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
-src="$root/build/yolo-src"
 assets="$root/build/yolo-assets"
-envdir="$root/build/yolo-venv"
 mkdir -p "$assets" "$root/build/yolo-config"
 
-if [ ! -d "$src" ]; then
-    git clone --depth 1 --branch v8.3.240 https://github.com/ultralytics/ultralytics.git "$src"
-fi
-if [ "$(git -C "$src" rev-parse HEAD)" != "914e7e3b7cbfadfa287e3bc00f0b31b0c546a3d1" ]; then
-    echo "build/yolo-src no contiene la versión fijada v8.3.240." >&2
+if [ -z "${CONDA_PREFIX:-}" ]; then
+    echo "Activa el entorno Conda de captura antes de preparar los pesos YOLO." >&2
     exit 1
 fi
-if [ ! -x "$envdir/bin/python" ]; then
-    python3.11 -m venv "$envdir"
-fi
-"$envdir/bin/python" -m pip install --disable-pip-version-check "$src" \
-    "git+https://github.com/ultralytics/CLIP.git@7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40" \
-    "torch==2.9.1" "torchvision==0.24.1"
+"$CONDA_PREFIX/bin/python" -c 'import clip, cv2, torch, ultralytics; assert ultralytics.__version__ == "8.3.240", ultralytics.__version__'
 
 tmp=$(mktemp -d "$assets/.descarga.XXXXXXXX")
 trap 'rmdir "$tmp" 2>/dev/null || true' EXIT

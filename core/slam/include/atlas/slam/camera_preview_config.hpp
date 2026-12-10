@@ -18,6 +18,7 @@ struct CameraPreviewConfig {
   /// calibration verification and no unlimited extrapolation of an old fit.
   bool continuous_time_sync = false;
   std::filesystem::path rgb_archive_path;
+  std::filesystem::path semantic_directory;
   std::filesystem::path photo_sector_directory;
   bool save_photo_returns = false;
   size_t maximum_display_voxels = 2'000'000;
