@@ -7,11 +7,10 @@ girar el MID-360, mover el teléfono, cambiar de lente o modificar el soporte.
 
 ## Entorno y ejecución
 
-El entorno de captura usa Python 3.11. Ejecutá estos comandos desde la raíz del proyecto.
+La calibración requiere NumPy, SciPy y OpenCV en el Python activo. Las versiones de referencia figuran en `environment.yml`. Desde la raíz del proyecto:
 
 ```sh
-conda create -n atlas-capture --override-channels -c conda-forge --file environment.yml
-conda activate atlas-capture
+conda activate base
 python tools/calibration/solve_extrinsics.py \
   output/calibracion/observaciones.json --output output/calibracion/propuesta.json
 python -m unittest discover -s tests/calibration -p 'test_extrinsics.py' -v

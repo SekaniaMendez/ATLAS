@@ -1,6 +1,6 @@
 # Guía YOLO durante la captura
 
-Al ejecutar `./startFusion.sh` con la cámara del montaje y RGB sincronizado, ATLAS carga el modelo local YOLOE. Activa el entorno Conda de captura y ejecuta `tools/fusion/setup_survey_yolo.sh` una vez para preparar los pesos. La inferencia de campo se ejecuta en la Mac. La terminal indica si falta la cámara, el entorno o el modelo. El estado y los contadores quedan en `semantic/status.json`.
+Al ejecutar `./startFusion.sh` con la cámara del montaje y RGB sincronizado, ATLAS carga el modelo local YOLOE. Con las dependencias YOLO disponibles en el Python activo, ejecuta `tools/fusion/setup_survey_yolo.sh` una vez para preparar los pesos. La inferencia de campo se ejecuta en la Mac. La terminal indica si faltan la cámara, las dependencias o el modelo. El estado y los contadores quedan en `semantic/status.json`.
 
 La guía reconoce personas, puertas, ventanas, sillas, mesas, armarios, estantes, sofás, monitores, vehículos, tomas y tableros eléctricos. Para un objeto con soporte LiDAR, pide otro ángulo hasta reunir tres exposiciones con soporte y direcciones distintas, con al menos 20° entre las vistas extremas. Cada vista necesita por lo menos 30 retornos y dos retornos en el 60 % de las celdas de una cuadrícula 5 × 5 de su máscara visible. La indicación «cobertura visible suficiente» se refiere a la cara observada del objeto. Para medir un reverso u otra cara hay que verla con los sensores.
 

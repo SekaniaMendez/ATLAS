@@ -1,15 +1,12 @@
 #!/bin/sh
-# Verify the active Conda detector and stage checked model weights for field use.
+# Verify the active Python detector and stage checked model weights for field use.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 assets="$root/build/yolo-assets"
 mkdir -p "$assets" "$root/build/yolo-config"
 
-if [ -z "${CONDA_PREFIX:-}" ]; then
-    echo "Activa el entorno Conda de captura antes de preparar los pesos YOLO." >&2
-    exit 1
-fi
-"$CONDA_PREFIX/bin/python" -c 'import clip, cv2, torch, ultralytics; assert ultralytics.__version__ == "8.3.240", ultralytics.__version__'
+. "$root/scripts/capturePython.sh"
+"$ATLAS_CAPTURE_PYTHON" -c 'import clip, cv2, torch, ultralytics; assert ultralytics.__version__ == "8.3.240", ultralytics.__version__'
 
 tmp=$(mktemp -d "$assets/.descarga.XXXXXXXX")
 trap 'rmdir "$tmp" 2>/dev/null || true' EXIT

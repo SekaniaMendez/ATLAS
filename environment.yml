@@ -1,4 +1,4 @@
-name: atlas-capture
+# Inventario de versiones probadas para las funciones opcionales con Python 3.11.
 channels:
   - conda-forge
   - nodefaults

@@ -4,11 +4,10 @@ ATLAS graba recorridos con el LiDAR Livox MID-360 y la IMU, integra cámara y GN
 
 ## Capturar en la Mac
 
-Estas instrucciones se probaron con Miniconda y Conda 26.10 en macOS. Ejecutalas desde la raíz del repositorio.
+La captura y el diagnóstico usan el Python activo. Si usás Miniconda, podés usar `base`. Desde la raíz del repositorio:
 
 ```sh
-conda create -n atlas-capture --override-channels -c conda-forge --file environment.yml
-conda activate atlas-capture
+conda activate base
 git submodule update --init --recursive
 cmake --preset mac-release -DATLAS_ENABLE_LIVOX=ON -DATLAS_ENABLE_UI_STREAM=ON
 cmake --build --preset mac-release
@@ -17,7 +16,9 @@ cmake --build --preset mac-release
 - `./startAtlas.sh` inicia un recorrido LiDAR/IMU con seguimiento y visor en vivo.
 - `./startFusion.sh` añade el iPhone y, cuando está disponible, GNSS. Conserva las fotos originales y las poses para reprocesar el recorrido.
 - `./startFusion.sh --dry-run` muestra la configuración sin encender los sensores.
-- `tools/fusion/setup_survey_yolo.sh` prepara los pesos locales de segmentación en el entorno de captura. Con cámara sincronizada, la [guía YOLO](docs/GUIA_YOLO.md) informa qué zonas visibles conviene volver a observar y filtra puntos asociados a personas.
+- `tools/fusion/setup_survey_yolo.sh` prepara los pesos locales de segmentación cuando el Python activo cuenta con las dependencias YOLO. Con cámara sincronizada, la [guía YOLO](docs/GUIA_YOLO.md) informa qué zonas visibles conviene volver a observar y filtra puntos asociados a personas.
+
+La captura LiDAR/IMU y la opción `--dry-run` usan la biblioteca estándar. La segmentación YOLO requiere PyTorch, Ultralytics, OpenCV y CLIP. El inventario `environment.yml` recoge las versiones que se probaron con Python 3.11. La compatibilidad de esos paquetes con Python 3.14 se debe verificar por separado.
 
 Al pulsar **Ctrl+C** esperá a que termine de escribir la sesión y de copiar las fotos del iPhone. Las instrucciones de campo cubren [captura conjunta](docs/FUSION_SESSION.md), [captura y reproducción de datos crudos](docs/CAPTURE_AND_SYNCHRONIZATION.md) y [verificación del recorrido](docs/PRECISION_WORKFLOW.md).
 

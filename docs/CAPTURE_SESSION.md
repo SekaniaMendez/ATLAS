@@ -1,6 +1,6 @@
 # Sesión de captura ATLAS v1
 
-Activa el entorno de captura y ejecuta `./startAtlas.sh` para registrar el MID-360 con SLAM y visor en vivo. `Ctrl+C` cierra el RAW de LiDAR e IMU y conserva la nube PLY y la trayectoria. La opción `--keep-source` guarda además el mapa de voxels.
+Con Python 3 disponible (por ejemplo, Miniconda base), ejecuta `./startAtlas.sh` para registrar el MID-360 con SLAM y visor en vivo. `Ctrl+C` cierra el RAW de LiDAR e IMU y conserva la nube PLY y la trayectoria. La opción `--keep-source` guarda además el mapa de voxels.
 
 `./startFusion.sh` coordina el MID-360, el iPhone y el GNSS cuando está disponible. Por defecto conserva las fotos JPEG originales, sus parámetros y las poses de ARKit. Espera a que termine la copia antes de desconectar el iPhone. `--stream-only` mantiene el visor RGB y omite la grabación de originales. `--without-camera` permite trabajar sólo con LiDAR y el visor. `--georeference-config ARCHIVO` incluye el perfil medido para el ajuste posterior.
 

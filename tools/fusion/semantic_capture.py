@@ -29,7 +29,7 @@ def semantic_capture(session, enabled):
     elif not WEIGHTS.is_file() or not (ASSETS / "mobileclip_blt.ts").is_file():
         reason = "Faltan pesos locales. Ejecuta tools/fusion/setup_survey_yolo.sh."
     elif any(find_spec(name) is None for name in ("ultralytics", "clip", "cv2", "torch", "numpy")):
-        reason = "Faltan dependencias YOLO en el entorno Conda de captura."
+        reason = "Faltan dependencias YOLO en el Python activo."
     if reason:
         print("[ATLAS YOLO] Filtro y guía inactivos. " + reason, flush=True)
         publish_status(folder, "unavailable", reason)
