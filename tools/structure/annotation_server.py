@@ -11,7 +11,7 @@ from pathlib import Path
 import secrets
 import socket
 import sys
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 if __package__:
     from .annotation_store import AnnotationError, AnnotationStore
@@ -94,7 +94,7 @@ class AnnotationHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         if filename is not None:
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(filename, safe='')}")
         self.end_headers()
         self.wfile.write(data)
 
