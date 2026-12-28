@@ -22,6 +22,14 @@ slam::VoxelSlamConfig configuration(bool close_loops) {
   config.temporal_canvas.enabled = false;
   config.geometric_change_filter_enabled = false;
   config.minimum_range_m = .2;
+  // Preserve every corrected point in the complete RGB export even when the
+  // camera receives no usable frames during the loop.
+  config.camera_preview.enabled = true;
+  config.camera_preview.persist_colors_for_export = true;
+  config.camera_preview.clock_uncertainty_ns = 0;
+  config.camera_preview.lidar_clock = clock_source;
+  config.camera_preview.valid_for_ns = 60'000'000'000;
+  config.camera_preview.expected_rotation = {1,0,0,0,1,0,0,0,1};
   config.registration.max_query_points = 350;
   config.input_voxel_size_m = .06;
   config.maximum_speed_m_s = 4.;
@@ -122,6 +130,7 @@ void test_return(bool partial) {
   TempDirectory temp;
   corrected.export_trajectory(temp.path / "trajectory.csv");
   corrected.export_ply(temp.path / "map.ply");
+  corrected.export_full_rgb_ply(temp.path / "full.ply");
   corrected.save_map(temp.path / "archive");
   const auto archive = storage::VoxelMapArchive::load(temp.path / "archive");
   for (const auto& p : points) REQUIRE(archive.find_at(p));
@@ -133,16 +142,21 @@ void test_return(bool partial) {
   REQUIRE(report.find("archive_output_voxels=" + std::to_string(archive.voxel_count()) + "\n") != std::string::npos);
   REQUIRE(report.find("live_loop_closures=1\n") != std::string::npos);
   REQUIRE(report.find("live_loop_last_reference_rank=" + std::to_string(partial ? 2 : 3) + "\n") != std::string::npos);
-  std::ifstream ply(temp.path / "map.ply");
+  std::ifstream ply(temp.path / "map.ply"), full(temp.path / "full.ply");
   std::string line;
   while (std::getline(ply,line) && line != "end_header") {}
+  while (std::getline(full,line) && line != "end_header") {}
   for (const auto& point : points) {
-    double x, y, z;
+    double x, y, z, fx, fy, fz;
+    unsigned intensity, fi, r, g, b, valid;
     REQUIRE(std::getline(ply,line));
     std::istringstream row(line);
-    REQUIRE(row >> x >> y >> z);
+    REQUIRE(row >> x >> y >> z >> intensity);
     REQUIRE(std::hypot(x-point.x_m, y-point.y_m, z-point.z_m) < 1e-8);
+    REQUIRE(full >> fx >> fy >> fz >> fi >> r >> g >> b >> valid);
+    REQUIRE(fx == x && fy == y && fz == z && fi == intensity && valid == 0);
   }
+  REQUIRE(!(full >> line));
   std::ifstream csv(temp.path / "trajectory.csv");
   std::getline(csv,line);
   for (const auto& pose : trajectory) {

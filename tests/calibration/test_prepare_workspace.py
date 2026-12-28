@@ -63,6 +63,24 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue((self.output / "collector.js").is_file())
         self.assertEqual(json.loads((self.output / "observations.json").read_text()), result)
 
+    def test_sensor_export_accepts_tag_and_reflectivity_and_hashes_the_original(self):
+        path = self.lidar / "cloud.ply"
+        header = ("ply\nformat ascii 1.0\ncomment ATLAS raw sensor frame, metres; no deskew\n"
+                  "element vertex 4\nproperty float x\nproperty float y\nproperty float z\n"
+                  "property uchar reflectivity\nproperty uchar tag\nend_header\n")
+        path.write_text(header + "1 2 3 70 0\n1 2.5 3.5 60 1\n2 2 3 90 0\n1 2 3 40 3\n")
+        view = prepare(self.manifest, self.output)["views"][0]
+        self.assertEqual(view["point_count"], 3)
+        self.assertEqual(view["cloud_source"]["input_points"], 4)
+        self.assertEqual(view["cloud_source"]["source_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_incomplete_sensor_cloud_is_rejected_before_writing(self):
+        path = self.lidar / "cloud.ply"
+        path.write_text(path.read_text().replace("vertex 3", "vertex 4"))
+        with self.assertRaisesRegex(ValueError, "PLY incompleto"):
+            prepare(self.manifest, self.output)
+        self.assertFalse(self.output.exists())
+
     def test_rejects_wrong_units_or_world_map_before_writing(self):
         for field, value in [("units", "mm"), ("coordinate_frame", "slam_world")]:
             with self.subTest(field=field):

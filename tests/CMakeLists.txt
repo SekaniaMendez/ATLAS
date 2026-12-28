@@ -7,7 +7,7 @@ target_compile_features(atlas_sensor_data_bus_test PRIVATE cxx_std_20)
 
 add_test(NAME atlas_sensor_data_bus_test COMMAND atlas_sensor_data_bus_test)
 
-foreach(slam_test VoxelRegistration VoxelSlam TrackingRecovery TemporalCanvas RegistrationChangeFilter CameraFusion LivePhotoSectors CameraRgbStorage ImuTracker DeskewMotion LiveGeometry StructuralReference StructuralRevisitMatcher StructuralRevisitService LiveStructuralLoop LiveMapCorrection LidarView DirectionalMap ReliableRecoveryOrigin)
+foreach(slam_test DenseMap IncrementalKdTree VoxelRegistration VoxelSlam TrackingRecovery TemporalCanvas RegistrationChangeFilter CameraFusion SemanticGuide CameraRgbStorage LivePhotoSectors ImuTracker DeskewMotion LiveGeometry StructuralReference StructuralRevisitMatcher StructuralRevisitService LiveStructuralLoop LiveMapCorrection LidarView DirectionalMap ReliableRecoveryOrigin)
   add_executable(atlas_${slam_test}_test ${slam_test}Test.cpp)
   target_link_libraries(atlas_${slam_test}_test PRIVATE atlas_core Eigen3::Eigen)
   target_include_directories(atlas_${slam_test}_test PRIVATE ${PROJECT_SOURCE_DIR}/core/slam/src)

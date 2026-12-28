@@ -16,7 +16,7 @@ import socket
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "structure"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "capture"))
 from local_network import local_addresses
 from lidar_network import check_lidar_link, LidarNetworkError
 
@@ -25,7 +25,7 @@ class PreflightError(RuntimeError):
     """An actionable startup problem; the caller must not claim readiness."""
 
 
-def check_dependencies(root: Path) -> dict:
+def check_dependencies(root: Path, *, rgb=False) -> dict:
     root = Path(root).resolve()
     paths = {"probe": root / "build/mac-release/apps/atlas_livox_probe",
              "config": root / "config/livox/mid360.json",
@@ -35,11 +35,12 @@ def check_dependencies(root: Path) -> dict:
             raise PreflightError(f"Falta {name} o no puede leerse: {path}")
     if not os.access(paths["probe"], os.X_OK):
         raise PreflightError(f"El probe no es ejecutable: {paths['probe']}")
-    check_probe_options(paths["probe"], root, require_ui=True)
+    check_probe_options(paths["probe"], root, require_ui=True, require_ordered_rgb=rgb)
     return paths
 
 
-def check_probe_options(probe: Path, root: Path, require_ui: bool = False, require_photo_sectors: bool = False) -> None:
+def check_probe_options(probe: Path, root: Path, require_ui: bool = False,
+                        require_semantic_guide: bool = False, require_ordered_rgb: bool = False) -> None:
     try:
         help_result = subprocess.run([str(probe), "--help"], cwd=root,
                                      stdin=subprocess.DEVNULL, capture_output=True,
@@ -51,9 +52,13 @@ def check_probe_options(probe: Path, root: Path, require_ui: bool = False, requi
     required = {"--record", "--session-report", "--live-loop-closure", "--no-live-loop-closure"}
     if require_ui:
         required.add("--require-ui")
-    if require_photo_sectors:
-        required.add("--photo-sectors")
+    if require_semantic_guide:
+        required.add("--semantic-guide")
+    if require_ordered_rgb:
+        required.add("--rgb-full-ply")
     missing = sorted(required - advertised)
+    if require_ordered_rgb and "atlas_rgb_order=slam_v1" not in help_text.split():
+        missing.append("exportación RGB en orden SLAM")
     if help_result.returncode != 0 or missing:
         reason = "faltan " + ", ".join(missing) if missing else "falló --help"
         raise PreflightError(f"El probe necesita actualizarse ({reason}). "
@@ -82,7 +87,7 @@ def _bind_local(ip, port, kind):
             candidate.bind((ip, port))
     except OSError as error:
         if error.errno == errno.EADDRNOTAVAIL:
-            detail = (f"La IP local {ip} no está activa. Revisa el adaptador Ethernet "
+            detail = (f"La IP local {ip} no está activa. Revisa la interfaz de red "
                       "y la IPv4 de la Mac configurada para el MID-360.")
         elif error.errno == errno.EADDRINUSE:
             detail = (f"El puerto {protocol} {ip}:{port} está ocupado. Detén la otra sesión "
@@ -92,7 +97,7 @@ def _bind_local(ip, port, kind):
         raise PreflightError(detail) from error
 
 
-def check_local_network(config: Path) -> dict:
+def check_local_network(config: Path, *, wifi_bridge: bool = False) -> dict:
     try:
         document = json.loads(Path(config).read_text(encoding="utf-8"))
         host = document["MID360"]["host_net_info"]
@@ -119,14 +124,15 @@ def check_local_network(config: Path) -> dict:
     # A check is only a snapshot; the producer remains responsible for handling
     # another process binding a port after these temporary sockets close.
     try:
-        ethernet = check_lidar_link(host_ip, lidar_ip)
+        lidar_link = check_lidar_link(host_ip, lidar_ip, wifi_bridge=wifi_bridge)
     except LidarNetworkError as error:
         raise PreflightError(str(error)) from error
     _bind_local(host_ip, 0, socket.SOCK_DGRAM)
     for ip, port in sorted(endpoints):
         _bind_local(ip, port, socket.SOCK_DGRAM)
     _bind_local("0.0.0.0", 47777, socket.SOCK_STREAM)
-    return {"host_ip": host_ip, "ethernet": ethernet, "viewer_addresses": local_addresses()}
+    link_key = "wifi_bridge" if wifi_bridge else "ethernet"
+    return {"host_ip": host_ip, link_key: lidar_link, "viewer_addresses": local_addresses()}
 
 
 def _finite_time(value, name):

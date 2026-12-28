@@ -4,19 +4,23 @@ Native SwiftUI + Metal viewer for point clouds processed by ATLAS on the Mac.
 The app discovers the Mac with Bonjour (`_atlas._tcp`) and also supports a
 manual IPv4 address. The binary TCP stream uses port `47777`.
 
-With `./startFusion.sh --sectores-foto` running on the Mac, tap **Malla** on
-the recording iPhone to inspect the latest textured sectors. The tab uses the
-connected Mac's HTTP viewer on port `47778` while the recording remains in
-the foreground. A second iPad can open `http://MAC_ADDRESS:47778/` directly
-in Safari to observe the same survey. Use Safari on that second device because
-opening ATLAS Viewer there would also attempt a connection to the capture TCP
-server, which accepts a single client.
+The paired Apple Watch can display the current reference instruction and give
+haptic feedback for a saved reference or lost tracking.
+[Using ATLAS Watch](../../../docs/STRUCTURAL_REFERENCE_GUIDE_IOS.md#atlas-watch)
+
+The app opens directly on the map. Use **Ajustes** for the connection,
+calibration and camera controls. With `./startFusion.sh` running on the Mac,
+check point coverage as you walk. The Mac associates visible LiDAR returns
+with synchronized camera pixels. When available, the
+[YOLO guide](../../../docs/GUIA_YOLO.md) uses these observations
+to flag missing views and filter returns associated with people. The Mac
+saves the LAZ point cloud for reconstruction in Hephaestus.
 
 For sensor-frame LiDAR on a physical iPhone, enabling the camera in Settings
 starts ARKit and offers provisional camera RGB or a calibration overlay using the selected rigid
 LiDAR-to-camera profile. SLAM maps use an orbital view on both iPhone and
-Simulator. Their colors represent reflectivity, not camera RGB; the phone does
-not need to be mounted or aligned with the LiDAR to inspect the map.
+Simulator. LiDAR-only maps show reflectivity. RGB maps rely on a fixed,
+calibrated camera mount and time alignment.
 
 ## Test without a MID-360
 
@@ -78,22 +82,18 @@ before restarting. Older servers without telemetry show **Estado no disponible**
 Each snapshot replaces the displayed map, with up to 50,000 sampled points
 every 250 ms. The full saved map is unaffected by this display limit. Camera
 overlay controls are disabled for world coordinates; camera recording remains
-independent. This is a local metric map, not a georeferenced or RGB map. See the
+independent. The command above produces a local metric map with reflectivity. See the
 [SLAM prototype guide](../../../docs/SLAM_PROTOTYPE.md) for recording, replay,
 exports and current tracking limitations.
 
 ### Live surfaces and reference axes
 
-The updated Mac server also extracts measured plane meshes on a separate worker
-about once per second. ATLASViewer draws them in the same orbital map frame,
-with a distinct color per surface and local X/Y/Z axes in red/green/blue. Use
-**Puntos / Superficies / Ejes** to choose the visible layers. The geometry indicator
-shows surface and triangle counts and the age of the most recent replacement.
-
-This is a bounded planar preview: curves and unsupported details remain visible
-as points. The final offline reconstruction includes finer residual surfaces.
-No camera overlay or geographic frame is inferred from these local axes. IDs and
-axes are recomputed per snapshot and are not persistent structural identities.
+During LiDAR capture, **Capas del mapa** lets you switch between **Nube**,
+**Estructuras** and **Mixto**. The Mac estimates planes from the measured
+points to help check coverage. The preview uses a distinct color per surface.
+Use **Ejes de cada superficie** to see local X/Y/Z axes in red/green/blue.
+IDs and axes are recomputed for each snapshot. Switch to **Nube** or
+**Mixto** to inspect curves and details outside the planes.
 
 An empty map, tracking loss or reconnect clears the geometry. A completed old
 calculation cannot restore a cleared snapshot. After three seconds without a new
@@ -104,19 +104,19 @@ To test from saved measurements without starting the Livox SDK:
 
 ```sh
 ./build/mac-release/apps/atlas_geometry_preview \
-  --input output/20261028-172733/mapa.ply
+  --input output/SESSION/mediciones.ply
 ```
 
 Connect the app to the Mac as usual. The preview simulates advancing capture
 timestamps; `--exercise-clears` adds empty/lost/recovery transitions. It leaves
-the original file untouched. See [structural geometry](../../../docs/STRUCTURAL_GEOMETRY.md)
-for limits, installation and reproducible tests.
+the original file untouched. See the [preview guide](../../geometry_preview/README.md)
+for details on GNSS control points and tests.
 
 ## Controls
 
 - Drag to orbit and pinch to zoom in SLAM mode or when the camera view is off.
 - **Demo** returns to the local sample cloud.
-- In the orbital view, reflectivity controls point color. Sensor-frame Livox
+- In the orbital view, points can carry reflectivity or camera RGB. Sensor-frame Livox
   quality tags can mark suspect points in orange or red. Meaningful camera RGB
   alignment needs a suitable fixed mounting and calibration verification.
 - The device menu selects a preliminary MID360-to-camera calibration profile.
@@ -152,9 +152,9 @@ local poses, tracking status and the selected calibration profile are saved unde
 Files → On My iPhone → ATLAS Viewer → ATLASCaptures. Lens/profile changes are
 disabled during capture. Pausing/restarting ARKit ends the capture session.
 
-Use `./startFusion.sh --save-camera-originals` for a joint RGB scan that also
-keeps the original images and pose log. The supervisor copies them to the Mac
-after recording. A complete camera recording has `complete.json`. See
+By default, `./startFusion.sh` keeps the original images and pose log. The
+supervisor copies them to the Mac after recording. Use `--stream-only` to
+skip the originals. A complete camera recording has `complete.json`. See
 [capture and synchronization](../../../docs/CAPTURE_AND_SYNCHRONIZATION.md).
 
 ## Stream format (version 1)
@@ -204,66 +204,18 @@ each surface's vertex range**. All values are little-endian. Maximum counts are
 lengths, finite values, right-handed orthonormal frames and triangle indices
 before replacing the model. Zero surfaces/vertices/indices is a valid clear.
 
-## Flujo actual: Mapa y Etiquetar
+## ONE X2 desde el iPhone o el iPad Air
 
-La app tiene dos pestañas. **Mapa** muestra el SLAM y sus capas de puntos,
-superficies y ejes; conexión, calibración y grabación están en **Ajustes**.
-La cámara ya no arranca al abrir la app: se activa expresamente desde
-**Mapa → Ajustes → Cámara**. Ver el mapa y etiquetar no requiere cámara.
+En **Mapa → ONE X2 → Buscar ONE X2**, concede permiso de Bluetooth y selecciona la cámara por su nombre. Mantén el iPhone o el iPad en la red Wi-Fi de ATLAS. Para el levantamiento selecciona video 360° estándar en la cámara, inserta una microSD y pulsa **Iniciar grabación** en ATLAS Viewer. Espera a que aparezca **Grabando** antes de caminar. Puedes volver al mapa durante la toma. Al terminar, entra de nuevo en **ONE X2** y pulsa **Detener grabación**. El visor comprueba el estado consultando la cámara. Si pierdes la conexión, revisa su pantalla antes de repetir el comando.
 
-**Etiquetar** abre el editor de capturas guardadas en la Mac. Desde la raíz del
-proyecto ejecuta:
+En una compilación sin el SDK puedes buscar la cámara y hacer el mismo recorrido iniciando y deteniendo el video con su botón físico. La grabación de la microSD y el levantamiento LiDAR son independientes. Conserva los videos originales con la carpeta del levantamiento para su asociación posterior. Esta primera integración controla video por Bluetooth y deja la calibración para otra etapa.
+
+### Habilitar el control en una compilación de dispositivo
+
+La búsqueda usa CoreBluetooth. Para habilitar los comandos se necesita el módulo Bluetooth de la distribución oficial del SDK iOS de Insta360 (API 1.11.x), que se obtiene en el [portal de Insta360](https://www.insta360.com/sdk/apply). Desde esta carpeta, con el paquete descomprimido:
 
 ```sh
-./startLabeling.sh --lan
+sh scripts/install-insta360.sh "/ruta/Frameworks/INSCameraServiceSDK.xcframework/ios-arm64/INSCameraServiceSDK.framework"
 ```
 
-Con ambos dispositivos en la misma red, pega el enlace completo de emparejamiento
-que muestra el servidor en **Etiquetar → Conectar con la Mac**. Usa el puerto
-`8770` de forma predeterminada, independiente del mapa TCP `47777`. Bonjour
-`_atlas-labels._tcp` encuentra la dirección; la clave del primer emparejamiento
-va en el enlace `#token=…` y la app la guarda en Keychain.
-
-Si la Mac usa internet compartido del teléfono, el enlace debe llevar la IP de
-la **Mac** en esa conexión, no la puerta de enlace del teléfono ni la dirección
-Ethernet del LiDAR. El enlace manual permite conectar cuando Bonjour no aparece.
-La configuración contempla este caso, pero la prueba física completa con internet
-compartido sigue pendiente.
-
-Selecciona grupos, revisa las propuestas de suelo/pared/techo y asigna categorías
-de objetos. Varias selecciones etiquetadas juntas comparten una instancia. Las
-etiquetas se guardan en la Mac; exportar produce NPZ + JSON con objetivos humanos
-y mantiene `-1` en los puntos sin etiqueta. Esta etapa prepara datos y **no entrena
-todavía una red neuronal**. Los originales de `output/` permanecen intactos.
-
-En **Etiquetar**, las capas separan suelo, paredes, techo, objetos y puntos sin
-agrupar; el techo está oculto al abrir una captura. El visor permanece visible y
-las herramientas se desplazan en su propio panel. Apple Pencil selecciona puntos;
-los dedos navegan en **Girar / elegir grupo**. **Pintar puntos** permite seleccionar
-también con ratón o dedo. El borrador admite borrar, deshacer trazos y crear un
-objeto etiquetado nuevo. Recargar desde la cabecera de la app pide confirmación
-si quedan puntos seleccionados sin guardar.
-
-**Nueva categoría**, junto al selector **Categoría**, permite añadir un nombre de
-hasta 80 caracteres desde el iPad o iPhone. Al crearla se selecciona para el próximo
-guardado; todavía debes pulsar **Guardar etiqueta** o **Crear objeto etiquetado**.
-Un nombre repetido reutiliza la categoría existente. El catálogo se comparte entre
-capturas y se actualiza al abrir el formulario, conservando el borrador y las notas.
-
-Respalda juntos `output/categories.json` y `output/.categories.json.identity`,
-además de las anotaciones, con el servidor detenido. Los IDs de categoría son
-estables dentro de ese catálogo; cada exportación guarda su propia copia fija de
-la taxonomía en el JSON. Añadir clases después no modifica exportaciones anteriores
-ni inicia un entrenamiento.
-
-El 29 de octubre de 2026, la nueva app universal se compiló e instaló en el
-**iPhone 14 Pro** y el **iPad Air 5 con M1**, con Modo de desarrollador activado.
-El iPad se abrió y emparejó con el servidor local; el usuario confirmó la captura
-y los grupos visibles. La apertura remota del iPhone quedó pendiente de desbloquear
-su pantalla. En un dispositivo nuevo puede ser necesario confiar en el perfil en
-**Ajustes → General → VPN y gestión de dispositivos → perfil del desarrollador →
-Confiar** y permitir el acceso a la red local.
-
-Consulta [Etiquetado semántico](../../../docs/SEMANTIC_LABELING.md) para revisión,
-exportación, límites de los grupos y conservación de futuras capturas con
-`./startAtlas.sh --keep-source`.
+Abre ATLASViewer.xcodeproj y ejecuta ATLASViewer en un iPhone o iPad físico (iOS o iPadOS 17 o posterior). El proyecto enlaza, incorpora y firma el framework en las compilaciones de dispositivo. El paquete del fabricante queda en Vendor/Insta360, excluido de Git. El simulador permite comprobar la interfaz.

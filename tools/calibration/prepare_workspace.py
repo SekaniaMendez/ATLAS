@@ -15,8 +15,24 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "structure"))
-from cloud_io import load_cloud
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "capture"))
+from atlas_ply import read_header, read_points
+
+
+def load_sensor_cloud(path):
+    """Use the ATLAS calibration export directly, retaining the hash for saved selections."""
+    with path.open(encoding="ascii") as stream:
+        count, columns = read_header(stream, sensor=True)
+        xyz = read_points(stream, count, columns)[:, :3].astype("<f4")
+        if stream.readline(1) or not np.isfinite(xyz).all():
+            raise ValueError("Número de puntos o coordenadas de calibración inválidos.")
+    points = np.unique(xyz, axis=0)
+    if len(points) < 3:
+        raise ValueError("Se requieren al menos tres puntos de calibración distintos.")
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return points, dict(source_name=path.name, input_bytes=path.stat().st_size,
+                        input_points=count, unique_points=len(points), source_sha256=digest)
 
 
 def prepare(manifest_path, output):
@@ -63,7 +79,7 @@ def prepare(manifest_path, output):
         timestamp = frame["timestamp_s"]
         if type(timestamp) not in (int, float) or not np.isfinite(timestamp) or timestamp < 0:
             raise ValueError("timestamp_s debe ser un tiempo de cámara finito y no negativo.")
-        points, source = load_cloud(folder / "cloud.ply")
+        points, source = load_sensor_cloud(folder / "cloud.ply")
         if len(points) > 500_000:
             raise ValueError("Más de 500.000 puntos: exporte un intervalo más corto para seleccionar con precisión.")
         view = dict(id=key, split=entry["split"], image=f"{key}/image.jpg", width=width, height=height,

@@ -33,7 +33,7 @@ for (const warning of [...new Set([...(meta.warnings || []), ...(meta.retention_
 }
 if (typeof meta.model_filename === 'string' && /^[^/\\:]+\.glb$/i.test(meta.model_filename)) {
   const a = $('download');
-  a.href = meta.model_filename;
+  a.href = encodeURIComponent(meta.model_filename);
   a.classList.remove('hidden');
 }
 const sf = data.structural_frame;

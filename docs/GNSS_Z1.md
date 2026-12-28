@@ -3,10 +3,7 @@
 ATLAS puede registrar las posiciones del Z1 por la consulta de lectura que usa
 su panel web. Se verificó con un Z1 en modo **Rover**, firmware **V4.2.0.3** y
 firmware GNSS **R4.10Build14208**, conectado por Wi-Fi a la Mac. El registrador
-recibe y conserva observaciones sin aplicar anclas por defecto. Ya existe un
-[posprocesado de georreferencia](GEOREFERENCE.md) que ajusta rumbo y posición de
-una copia de la nube cuando el montaje, relojes y referencia geodésica están
-verificados y la captura supera sus controles de validación.
+recibe y conserva observaciones sin aplicar anclas por defecto. El LAZ de ATLAS conserva coordenadas SLAM locales. Ajustar el rumbo y la posición de una copia de la nube requiere verificar el montaje, los relojes y la referencia geodésica.
 
 ## Conectar y registrar
 
@@ -124,15 +121,12 @@ esas posiciones a la nube.
 
 Una transformación rígida ubica y orienta toda la nube. Corregir su deriva
 interna requiere ajustar la trayectoria con las anclas y reconstruir los puntos
-a partir de escaneos o keyframes conservados. El PLY agregado actual no conserva
-la procedencia temporal de cada punto; `startAtlas.sh --keep-source` conserva
-PLY/mapa, pero aún no activa la grabación cruda `--record` del probe. Las capturas
-antiguas de `output/` no contienen un registro GNSS simultáneo.
+a partir de escaneos o keyframes conservados. El LAZ agregado carece de tiempo GPS por punto. Los lanzadores guardan los datos crudos y la trayectoria. `./startAtlas.sh --keep-source` añade el mapa de vóxeles.
 
 ## Pruebas
 
 ```sh
-build/calibration-venv/bin/python -m unittest discover -s tests/gnss -v
+python -m unittest discover -s tests/gnss -v
 ```
 
 El entorno indicado incluye NumPy/SciPy para las pruebas del posprocesado;

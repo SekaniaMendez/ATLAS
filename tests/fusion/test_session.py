@@ -1,6 +1,7 @@
 """Supervisor tests with real local SIGINT-aware child processes, never sensors."""
 import contextlib
 import io
+import laspy
 import json
 import os
 from pathlib import Path
@@ -49,6 +50,17 @@ if role == 'gnss':
 elif role == 'probe':
     output = Path(sys.argv[sys.argv.index('--record') + 1])
     output.mkdir(parents=True)
+    if not configuration.get('no_raw'):
+        (output / 'events.atlas').write_bytes(b'ATLCAP01 fixture')
+    ply = Path(sys.argv[sys.argv.index('--ply') + 1])
+    header = ('ply\nformat ascii 1.0\nelement vertex 3\nproperty double x\nproperty double y\n'
+              'property double z\nproperty uchar reflectivity\nproperty uchar red\n'
+              'property uchar green\nproperty uchar blue\nproperty uchar has_color\nend_header\n')
+    if not configuration.get('no_ply'):
+        ply.write_text(header + '0 0 0 90 90 90 90 0\n1 2 3 80 80 80 80 0\n4 5 6 70 70 70 70 0\n')
+    trajectory = Path(sys.argv[sys.argv.index('--trajectory') + 1])
+    trajectory.write_text('timestamp_ns,x_m,y_m,z_m,qx,qy,qz,qw,segment_id\n'
+                          + ('' if configuration.get('empty_trajectory') else '1,0,0,0,0,0,0,1,0\n'))
     if configuration.get('revisit_warning'):
         print('[ATLAS SLAM] state=tracking scans=8 accepted=8 rejected=0 voxels=50 '
               'rgb_preview_export_voxels=0 live_loop_attempts=1 live_loop_last_reason='
@@ -73,12 +85,17 @@ if role == 'probe' and configuration.get('failure_at_shutdown'):
     raise SystemExit(24)
 if role == 'probe' and '--rgb-preview-ply' in sys.argv:
     rgb_path = Path(sys.argv[sys.argv.index('--rgb-preview-ply') + 1])
-    rgb_path.write_text('ply\nformat ascii 1.0\ncomment provisional RGB test\nelement vertex 2\n'
-        'property double x\nproperty double y\nproperty double z\nproperty uchar reflectivity\n'
-        'property uchar red\nproperty uchar green\nproperty uchar blue\nproperty uchar has_color\n'
-        'end_header\n0 0 0 90 0 0 0 1\n1 2 3 80 255 10 20 1\n')
+    colored = '0 0 0 90 0 0 0 1\n1 2 3 80 255 10 20 1\n'
+    if configuration.get('no_rgb'):
+        colored = ''
+    rgb_path.write_text(header.replace('vertex 3', 'vertex ' + str(len(colored.splitlines()))) + colored)
     if '--rgb-full-ply' in sys.argv:
-        Path(sys.argv[sys.argv.index('--rgb-full-ply') + 1]).write_text(rgb_path.read_text())
+        full = header + (colored or '0 0 0 90 140 140 140 0\n1 2 3 80 140 140 140 0\n') + '4 5 6 70 140 140 140 0\n'
+        if configuration.get('misaligned_rgb'):
+            full = full.replace('1 2 3 80', '1 2 4 80')
+        if configuration.get('wrong_rgb_count'):
+            full = full.replace('255 10 20 1', '255 10 20 0')
+        Path(sys.argv[sys.argv.index('--rgb-full-ply') + 1]).write_text(full)
 event('closed')
 '''
 
@@ -134,6 +151,9 @@ class SupervisorTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="atlas-fusion-supervisor-test-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        home = patch.dict(os.environ, {"HOME": str(self.root)})
+        home.start()
+        self.addCleanup(home.stop)
         self.config = {"drain_seconds": .15}
         self.save_config()
         for role in ("probe", "gnss", "unrelated"):
@@ -142,7 +162,11 @@ class SupervisorTests(unittest.TestCase):
             script.chmod(0o755)
         self.paths = dict(probe=self.root / "probe.py", config=self.root / "livox.json",
                           gnss_script=self.root / "gnss.py")
+        self.paths["config"].write_text("{}")
         self.output = self.root / "session"
+        guide = patch.object(runner, "semantic_capture", return_value=contextlib.nullcontext())
+        self.semantic_capture = guide.start()
+        self.addCleanup(guide.stop)
 
     def save_config(self):
         (self.root / "stub-config.json").write_text(json.dumps(self.config))
@@ -176,6 +200,26 @@ class SupervisorTests(unittest.TestCase):
         self.assertGreater(events.index(dict(role="camera", event="copy")), events.index(dict(role="probe", event="closed")))
         self.assertFalse(status["gnss_applied_to_slam"])
         self.assertFalse(status["georeferenced_lidar"])
+
+    def assert_partial_measurements(self, option, diagnostic):
+        self.config[option] = True
+        self.save_config()
+        result, report = self.run_capture(extra=("--without-camera", "--without-gnss"))
+        self.assertNotEqual(result, 0)
+        self.assertEqual(report["state"], "partial")
+        self.assertIn(diagnostic, str(report["errors"]))
+        manifest = json.loads((self.output / "atlas-session.json").read_text())
+        self.assertEqual(manifest["status"], "partial")
+        self.assertIsNotNone(manifest["finished_utc"])
+
+    def test_missing_raw_leaves_final_partial_manifest(self):
+        self.assert_partial_measurements("no_raw", "raw/events.atlas")
+
+    def test_missing_ply_leaves_final_partial_manifest(self):
+        self.assert_partial_measurements("no_ply", "mediciones.ply")
+
+    def test_empty_trajectory_leaves_final_partial_manifest(self):
+        self.assert_partial_measurements("empty_trajectory", "poses")
 
     def test_disabling_live_corrections_keeps_structural_reference_collection(self):
         result, status = self.run_capture(extra=("--without-camera", "--without-gnss", "--no-live-loop-closure"))
@@ -247,7 +291,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertFalse(any(event["role"] == "probe" for event in self.events()))
         self.assertIn(dict(role="camera", event="stop"), self.events())
 
-    def test_iphone_rgb_saves_only_observed_color_and_keeps_raw(self):
+    def test_iphone_shows_only_observed_rgb_but_laz_keeps_all_returns(self):
         args = runner.arguments(["--iphone-rgb", "--without-gnss", "--output", str(self.output), "--seconds", ".1"])
         preview = dict(profile_id="phone-mount", observed_rgb_only=True, continuous_time_sync=True,
                        lidar_clock="unsynchronized", expected_rotation=[1,0,0,0,1,0,0,0,1],
@@ -258,18 +302,113 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(result, 0, status)
         self.assertEqual(status["rgb_export"]["colored_points"], 2)
         self.assertEqual(status["iphone_map"]["state"], "delivered")
-        self.assertEqual(status["camera"]["state"], "streamed")
-        self.assertFalse((self.output / "camera").exists())
+        self.assertEqual(status["camera"]["state"], "copied")
+        manifest = json.loads((self.output / "atlas-session.json").read_text())
+        self.assertEqual(manifest["status"], "complete")
+        self.assertEqual(manifest["version"], 2)
+        self.assertEqual(manifest["source_ply"], "lidar/mediciones.ply")
+        cloud = manifest["point_cloud"]
+        self.assertEqual(cloud["path"], "mediciones.laz")
+        self.assertEqual((cloud["points"], cloud["colored_points"], cloud["provisional_colored_points"]), (3, 2, 2))
+        delivery = self.root / "Dev/PC_DATA" / f"session-{status['session_id'][:8]}.laz"
+        self.assertEqual(cloud["published_path"], str(delivery))
+        self.assertTrue(delivery.samefile(self.output / cloud["path"]))
+        saved = laspy.read(delivery)
+        self.assertEqual(saved.xyz.tolist(), [[0, 0, 0], [1, 2, 3], [4, 5, 6]])
+        self.assertEqual(saved["has_color"].tolist(), [1, 1, 0])
+        self.assertEqual(saved["color_source"].tolist(), [2, 2, 0])
+        self.assertEqual(saved.red.tolist(), [0, 65535, 0])
+        self.assertEqual(saved.intensity.tolist(), [90, 80, 70])
+        self.assertTrue((self.output / manifest["raw"]["path"]).is_file())
+        self.assertTrue((self.output / manifest["camera"]["manifest"]).is_file())
+        self.assertTrue((self.output / manifest["calibration"]["rgb_profile"]).is_file())
+        self.assertIsNone(manifest["gnss"])
         data = (self.output / "lidar" / status["iphone_map"]["file"]).read_bytes()
         header, points = data.split(b"end_header\n")
         self.assertIn(b"format binary_little_endian 1.0", header)
         self.assertEqual(list(struct.iter_unpack("<fffBBBB", points)),
                          [(0, 0, 0, 0, 0, 0, 1), (1, 2, 3, 255, 10, 20, 1)])
         self.assertFalse(runner.arguments(["--iphone-rgb", "--save-camera-originals"]).stream_only)
-        self.assertNotIn("full_geometry", status["rgb_export"])
-        self.assertNotIn("--rgb-full-ply", status["commands"]["lidar"])
+        self.assertTrue(runner.arguments(["--iphone-rgb", "--stream-only"]).stream_only)
+        self.assertIn("--rgb-full-ply", status["commands"]["lidar"])
         self.assertTrue((self.output / "lidar/raw").is_dir())
-        self.assertFalse((self.output / "lidar/modelo_completo_rgb.ply").exists())
+
+    def capture_with_preview(self, **settings):
+        self.config.update(settings)
+        self.save_config()
+        args = runner.arguments(["--iphone-rgb", "--without-gnss", "--output", str(self.output), "--seconds", ".1"])
+        preview = dict(profile_id="phone-mount", observed_rgb_only=True, continuous_time_sync=True,
+                       lidar_clock="unsynchronized", expected_rotation=[1,0,0,0,1,0,0,0,1],
+                       expected_translation=[0,0,0])
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = runner.run_session(args, self.paths, {}, None, FakeCamera(self.root), preview)
+        return result, json.loads((self.output / "atlas-session.json").read_text())
+
+    def test_zero_camera_matches_still_publishes_all_lidar_returns(self):
+        result, manifest = self.capture_with_preview(no_rgb=True)
+        self.assertEqual(result, 0, manifest)
+        self.assertEqual(manifest["point_cloud"]["colored_points"], 0)
+        self.assertEqual(laspy.read(self.output / "mediciones.laz")["has_color"].tolist(), [0, 0, 0])
+
+    def test_mismatched_color_geometry_never_publishes_a_miscolored_map(self):
+        result, manifest = self.capture_with_preview(misaligned_rgb=True)
+        self.assertEqual(result, 2, manifest)
+        self.assertEqual(manifest["status"], "partial")
+        self.assertIsNone(manifest["point_cloud"])
+        self.assertFalse((self.output / "mediciones.laz").exists())
+        self.assertEqual(list((self.root / "Dev/PC_DATA").glob("*.laz")), [])
+        self.assertTrue((self.output / manifest["source_ply"]).is_file())
+
+    def test_missing_rgb_matches_fail_before_publication(self):
+        result, manifest = self.capture_with_preview(wrong_rgb_count=True)
+        self.assertEqual(result, 2, manifest)
+        self.assertIsNone(manifest["point_cloud"])
+        self.assertFalse((self.output / "mediciones.laz").exists())
+
+    def test_semantic_worker_and_probe_share_the_session_directory(self):
+        directory = self.output.resolve() / "semantic"
+        self.semantic_capture.return_value = contextlib.nullcontext(directory)
+        weights = self.root / "modelo-guia.pt"
+        weights.touch()
+        outlets = self.root / "modelo-tomas.pt"
+        outlets.touch()
+        args = runner.arguments(["--iphone-rgb", "--without-gnss", "--output", str(self.output),
+                                 "--seconds", ".1", "--modelo-guia", str(weights), "--modelo-tomas", str(outlets)])
+        preview = dict(profile_id="phone-mount", observed_rgb_only=True, continuous_time_sync=True,
+                       lidar_clock="unsynchronized", expected_rotation=[1,0,0,0,1,0,0,0,1],
+                       expected_translation=[0,0,0])
+        with patch.object(runner, "check_probe_options") as check, contextlib.redirect_stdout(io.StringIO()):
+            result = runner.run_session(args, self.paths, {}, None, FakeCamera(self.root), preview)
+        self.assertEqual(result, 0)
+        check.assert_called_once_with(self.paths["probe"], runner.ROOT, require_semantic_guide=True)
+        self.semantic_capture.assert_called_once_with(self.output.resolve(), enabled=True, weights=weights,
+                                                      outlet_weights=outlets)
+        command = json.loads((self.output / "session.json").read_text())["commands"]["lidar"]
+        self.assertEqual(command[command.index("--semantic-guide") + 1], str(directory))
+
+    def test_stream_only_closes_phone_without_requesting_originals(self):
+        args = runner.arguments(["--iphone-rgb", "--stream-only", "--without-gnss",
+                                 "--output", str(self.output), "--seconds", ".1"])
+        preview = dict(profile_id="phone-mount", observed_rgb_only=True, continuous_time_sync=True,
+                       lidar_clock="unsynchronized", expected_rotation=[1,0,0,0,1,0,0,0,1],
+                       expected_translation=[0,0,0])
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = runner.run_session(args, self.paths, {}, None, FakeCamera(self.root), preview)
+        manifest = json.loads((self.output / "atlas-session.json").read_text())
+        self.assertEqual(result, 0, manifest)
+        self.assertEqual(manifest["camera"]["status"], "streamed")
+        self.assertIsNone(manifest["camera"]["manifest"])
+        self.assertFalse((self.output / "camera").exists())
+
+    def test_gnss_calibration_travels_with_session_for_offline_adjustment(self):
+        config = self.root / "survey-config.json"
+        config.write_text('{"field_note":"survey profile supplied by operator"}')
+        code, status = self.run_capture(extra=("--without-camera", "--georeference-config", str(config)))
+        self.assertEqual(code, 0, status)
+        manifest = json.loads((self.output / "atlas-session.json").read_text())
+        self.assertEqual((self.output / manifest["calibration"]["georeference"]).read_text(), config.read_text())
+        self.assertTrue((self.output / manifest["gnss"]["manifest"]).is_file())
+        self.assertFalse((self.output / "georeference").exists())
 
     def test_phone_transfer_failure_preserves_map_and_requested_camera_originals(self):
         class TransferFailure(FakeCamera):
@@ -288,6 +427,8 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(status["camera"]["state"], "copied")
         self.assertTrue((self.output / "camera/session.json").is_file())
         self.assertEqual(status["iphone_map"]["state"], "transfer_failed")
+        self.assertEqual(status["laz_export"]["points"], 3)
+        self.assertEqual(status["laz_export"]["colored_points"], 2)
         self.assertTrue(Path(status["iphone_map"]["source"]).is_file())
         self.assertEqual(status["rgb_export"]["points"], 2)
         self.assertEqual(status["rgb_export"]["phone_points"], 1)
@@ -315,6 +456,10 @@ class SupervisorTests(unittest.TestCase):
         result, status = self.run_capture()
         self.assertEqual(result, 2)
         self.assertEqual(status["state"], "partial")
+        manifest = json.loads((self.output / "atlas-session.json").read_text())
+        self.assertEqual(manifest["status"], "partial")
+        self.assertIsNone(manifest["raw"])
+        self.assertIsNone(manifest["point_cloud"])
         self.assertEqual(status["errors"], ["GNSS: " + reason])
         self.assertIn(reason, self.capture_stdout.getvalue().split("Datos conservados:")[-1])
         self.assertFalse(any(event["role"] in ("probe", "camera") for event in self.events()))
@@ -604,15 +749,27 @@ class NetworkStartupTests(unittest.TestCase):
         self.assertIn("no se requiere USB", output.getvalue())
         self.assertEqual(network["wireless_viewer_addresses"], [wifi])
 
-    def test_photo_sectors_request_camera_originals_and_a_session_local_destination(self):
-        args = runner.arguments(["--iphone-rgb", "--sectores-foto"])
-        self.assertTrue(args.save_camera_originals)
-        self.assertFalse(args.stream_only)
-        command = runner.session_probe_command({"probe":"probe","config":"config"},
-                                               Path("recorrido"), args, None, None)
-        self.assertEqual(command[-2:], ["--photo-sectors", "recorrido/sectores-foto"])
-        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            runner.arguments(["--iphone-rgb", "--sectores-foto", "--without-camera"])
+    def test_wifi_bridge_announces_lidar_host_for_the_ipad(self):
+        config = Path("mid360.json")
+        link = dict(service="Wi-Fi", interface="en0", host_ip="192.168.1.1", lidar_ip="192.168.1.133")
+        network = dict(host_ip=link["host_ip"], wifi_bridge=link, viewer_addresses=[])
+        output = io.StringIO()
+        with patch.object(runner, "check_dependencies", return_value={"config": config}), \
+                patch.object(runner, "check_local_network", return_value=network) as preflight, \
+                patch.object(runner, "DeviceControl", side_effect=AssertionError("iPad is only a viewer")), \
+                patch.object(runner, "run_session", return_value=0) as capture, contextlib.redirect_stdout(output):
+            self.assertEqual(runner.main(["--lidar-wifi-bridge", "--wireless-viewer", "--without-gnss"]), 0)
+        preflight.assert_called_once_with(config, wifi_bridge=True)
+        capture.assert_called_once()
+        self.assertIn("Puente Wi-Fi verificado", output.getvalue())
+        self.assertIn("Ajustes: 192.168.1.1", output.getvalue())
+
+    def test_missing_laz_dependencies_stop_before_sensor_contact(self):
+        with patch.object(runner, "check_dependencies", return_value={}), \
+                patch.object(runner, "check_laz_dependencies", side_effect=RuntimeError("falta LAZ")), \
+                patch.object(runner, "check_local_network") as network, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(runner.main(["--without-camera", "--without-gnss"]), 2)
+            network.assert_not_called()
 
     def test_wireless_mode_dry_run_has_no_phone_camera_or_gnss_dependency(self):
         paths = {name: Path(name) for name in ("probe", "config", "gnss_script")}
@@ -625,6 +782,7 @@ class NetworkStartupTests(unittest.TestCase):
         network.assert_not_called(); wifi.assert_not_called(); device.assert_not_called()
         plan = json.loads(output.getvalue())
         self.assertEqual(plan["camera"], "disabled")
+        self.assertEqual(plan["point_cloud"], str(Path.home() / "Dev/PC_DATA/NUEVA_SESION-ID.laz"))
         self.assertIsNone(plan["gnss"])
         self.assertIn("--slam", plan["lidar"])
         self.assertIn("--no-live-loop-closure", plan["lidar"])
@@ -825,57 +983,6 @@ class LidarProgressTests(unittest.TestCase):
             log.write_text("[ATLAS SLAM] state=tracking scans=no accepted=0\n")
             self.assertIsNone(runner.read_lidar_progress(log))
         self.assertIsNone(runner.read_lidar_progress(log))
-
-
-class PostprocessTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="atlas-fusion-postprocess-test-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        interpreter = self.root / "build/calibration-venv/bin/python"
-        interpreter.parent.mkdir(parents=True)
-        interpreter.touch()
-        self.args = SimpleNamespace(georeference_config=self.root / "measured.json")
-        self.report = {"status": "georeferenced", "georeferenced_lidar": True}
-        self.files = {"cloud_enu.ply", "trajectory_enu.csv", "control_points.csv", "control_points_enu.csv"}
-
-    def process(self, name):
-        session = self.root / name
-        (session / "logs").mkdir(parents=True)
-        status = {"georeferenced_lidar": False}
-        def fake_run(command, **kwargs):
-            folder = Path(command[command.index("--output") + 1])
-            folder.mkdir()
-            if self.report is not None:
-                (folder / "georeference.json").write_text(json.dumps(self.report))
-            for filename in self.files:
-                (folder / filename).write_text("synthetic artifact")
-            return subprocess.CompletedProcess(command, 0)
-        with patch.object(runner, "ROOT", self.root), patch.object(runner.subprocess, "run", fake_run):
-            try:
-                runner.postprocess(self.args, session, status)
-            except RuntimeError:
-                self.assertFalse(status["georeferenced_lidar"])
-                raise
-        return status
-
-    def test_zero_exit_without_accepted_report_is_rejected(self):
-        for i, report in enumerate((None, {}, {"status": "rejected", "georeferenced_lidar": False},
-                                    {"status": "georeferenced", "georeferenced_lidar": False})):
-            with self.subTest(report=report):
-                self.report = report
-                with self.assertRaisesRegex(RuntimeError, "validación"):
-                    self.process("missing-report-" + str(i))
-
-    def test_accepted_report_without_all_artifacts_is_rejected(self):
-        self.files.remove("control_points_enu.csv")
-        with self.assertRaisesRegex(RuntimeError, "validación"):
-            self.process("incomplete-artifacts")
-
-    def test_accepted_report_with_complete_artifacts(self):
-        status = self.process("complete-artifacts")
-        self.assertTrue(status["georeferenced_lidar"])
-        self.assertEqual(status["georeference_exit"], 0)
 
 
 if __name__ == "__main__":

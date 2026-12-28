@@ -1,0 +1,37 @@
+PortaiPad regulable | Dos collares, articulación y cuatro apoyos
+
+Alcance
+El soporte está dimensionado para el iPad Air de quinta generación sin funda, en horizontal (247,6 × 178,5 × 6,1 mm). La pantalla queda hacia la persona que lleva el bastón. En las posiciones de 15° y 30°, el borde inferior se aleja del bastón y la pantalla mira hacia arriba.
+
+Piezas plásticas
+• 02 ×2 — brazos que cierran las abrazaderas del bastón.
+• T1 ×2 — semitapas con anclajes roscados mediante tuerca.
+• T2 ×1 y T3 ×1 — mitades izquierda y derecha del bastidor que recibe el iPad.
+• T4 ×2 — mordazas ajustables del borde superior.
+• T5 ×1 — puente fijo, sujeto a ambas abrazaderas.
+• T6 ×1 — puente móvil, sujeto a ambas mitades del bastidor.
+El portaiPad solo en el bastón utiliza 10 piezas físicas. Para añadir el portaiPad a un rig ATLAS anterior con los dos brazos 02 ya montados, usar ocho piezas T1 a T6 y sustituir las semitapas 03. Si ya está montado el portaiPad vertical de la versión previa, conservar T1 a T4 e imprimir únicamente T5 y T6.
+
+Herrajes para el portaiPad independiente
+• Dos collares — 4 M4×25 Allen, 4 arandelas M4 y 4 tuercas M4. En el rig completo estos cuatro tornillos ya están contados en el chasis.
+• Puente T5 a las dos T1 — 4 M4×16 avellanados a 90° y 4 tuercas hexagonales M4 de 3,2 mm.
+• Bastidores T2 y T3 al puente T6 — otros 4 M4×16 avellanados a 90° y 4 tuercas hexagonales M4 de 3,2 mm.
+• Eje superior — 1 M6×65 Allen, 2 arandelas M6 y 1 tuerca autoblocante M6.
+• Índice inferior — 1 M4×55 Allen, 1 arandela M4 y 1 tuerca hexagonal M4 de 3,2 mm.
+• Mordazas T4 — 4 M3×10 Allen, 4 arandelas M3 de 0,5 mm y 4 tuercas M3 de 2,4 mm.
+Se instalan 18 tornillos en el portaiPad independiente. Para convertir el antiguo portaiPad fijo, añadir los 4 M4×16 con sus tuercas, el eje M6 y el índice M4 con sus respectivas arandelas y tuercas.
+
+Preparación y cierre
+1. Respetar la cara de impresión incluida en cada archivo. Como punto de partida para PETG, usar boquilla de 0,4 mm, capa de 0,2 mm, cinco perímetros y relleno del 20 al 25 %. Ver los labios de T2, T3 y T4 y los puentes en la vista por capas. Colocar soportes locales que se puedan retirar desde el exterior. En T6, revisar los dos casquillos transversales. Tienen aproximadamente 26 mm de luz y pueden necesitar soporte desde la cama. Mantener libres los taladros y el bolsillo hexagonal. Limpiar los alojamientos y probar la tornillería en la mano.
+2. Colocar las tuercas de fijación del puente en las ranuras de las T1. Forrar las dos 02 y las dos T1 con EPDM de 1 mm. Cerrar los collares a 71 mm entre centros sobre un tramo recto de al menos 89 mm, con circunferencia nominal de 106 mm. Ajustar alternando los dos lados de cada collar.
+3. Fijar T5 a ambas semitapas y atornillar T2 y T3 a T6. Comprobar que las cabezas avellanadas quedan a ras. Colocar la tuerca M4 de bloqueo en el bolsillo hexagonal de T6 antes de introducir T6 entre las orejas de T5. Con las dos piezas juntas, la pared de T5 retiene esa tuerca.
+4. Montar el eje superior M6 con una arandela en cada cara exterior y su tuerca autoblocante. Ajustar hasta quitar juego lateral manteniendo el giro. Elegir una de las tres posiciones, alinear los agujeros del índice e introducir el M4×55 con su arandela. Enroscar en la tuerca cautiva y comprobar que el vástago también entra en la oreja fija del lado opuesto.
+5. Montar las T4 con sus dos tornillos por mordaza. Para el iPad sin funda, el modelo usa EPDM de 1 mm en el dorso y cantos superior e inferior, 3,7 mm en cada extremo y 3,5 mm en los labios frente al bisel. Ajustar el grosor con la goma ligeramente comprimida. Colocar los calzos inferiores de canto a 77–85 mm del centro longitudinal, dejando libre el rebaje de los botones.
+6. Apoyar la tableta sobre las esquinas inferiores con la cámara trasera alineada con el rebaje. Bajar ambas mordazas y apretar alternando los tornillos. Comprobar que los cuatro labios retienen el bisel y que pantalla, cámara y botones quedan despejados.
+
+Cambio de inclinación y uso en marcha
+Apoyar el bastón y retirar el iPad para ajustar. Sujetar el bastidor, retirar el M4×55 de bloqueo, girar alrededor del M6 y volver a atornillar el M4×55 en el agujero de 0°, 15° o 30°. Verificar que el pasador atraviesa las dos orejas antes de soltar el bastidor. Para retirar la tableta, sujetarla, liberar los dos labios superiores y levantarla en el plano de la pantalla hasta superar los apoyos inferiores. Sacarla hacia la persona que opera el rig.
+Antes de caminar, hacer una prueba a baja altura con una carga equivalente al iPad. Verificar que la tableta queda retenida, que el índice sigue insertado y que ambos collares mantienen la posición. Usar una correa secundaria entre la tableta y el bastón mediante una sujeción compatible.
+
+En Blender
+Abrir el modelo de Referencia_montada y seleccionar T6. La propiedad «Paso de inclinación» permite ver 0°, 15° y 30° con los valores 0, 1 y 2. El archivo abre en 15°. La carpeta Planchas_3MF contiene las posiciones para la impresora.

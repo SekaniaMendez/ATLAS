@@ -6,6 +6,7 @@
 #include "../common/LidarViewOptions.hpp"
 #include "../common/LiveLoopOptions.hpp"
 #include "../common/SlamCaptureStatus.hpp"
+#include "../slam_demo/SyntheticRoom.hpp"
 #ifdef ATLAS_HAS_UI_STREAM
 #include <atlas/ui/UiStreamServer.hpp>
 #endif
@@ -23,13 +24,28 @@ int main(int argc, char** argv) {
   try {
     using namespace atlas;
     if (argc < 3) {
-      std::cerr << "Usage: atlas_capture synth DIR | inspect DIR | map-demo DIR\n"
+      std::cerr << "Usage: atlas_capture synth DIR | synth-room DIR | inspect DIR | map-demo DIR\n"
                    "       atlas_capture replay DIR [--speed N] [--ui] [--slam] [--no-auto-recovery]\n"
-                   "          [--live-loop-closure | --no-live-loop-closure]\n"
+                   "          [--live-loop-closure | --no-live-loop-closure] [--duration SECONDS] [--search-backend voxel|ikd]\n"
                    "          [--map NEW_DIRECTORY] [--ply NEW_FILE] [--trajectory NEW_FILE] [--session-report NEW_FILE]\n";
       return 1;
     }
     const std::string command = argv[1]; const std::filesystem::path directory = argv[2];
+    if (command == "synth-room") {
+      if (argc != 3) throw std::runtime_error("Unexpected synth-room arguments");
+      const demo::SyntheticRoom room;
+      const auto& config = room.config();
+      storage::CaptureRecorder writer(directory, "source=ATLAS SyntheticRoom\nclock=synthetic device\n");
+      uint64_t next_imu = config.start_timestamp_ns;
+      for (size_t i = 0; i < config.scan_count; ++i) {
+        const auto end = room.scan_start_ns(i) + config.scan_duration_ns + config.imu_period_ns;
+        for (; next_imu <= end; next_imu += config.imu_period_ns)
+          writer.on_imu_sample(room.imu_at(next_imu));
+        writer.on_lidar_frame(room.frame(i));
+      }
+      writer.close();
+      return 0;
+    }
     if (command == "synth") {
       if (argc != 3) throw std::runtime_error("Unexpected synth arguments");
       storage::CaptureRecorder writer(directory, "source=synthetic\ncalibration=none\nclock=synthetic device\n");
@@ -61,7 +77,9 @@ int main(int argc, char** argv) {
                 << " evictions=" << stats.evictions << '\n'; return 0;
     }
     if (command != "inspect" && command != "replay") throw std::runtime_error("Unknown command");
-    double speed = 1.0; bool ui = false, use_slam = false, automatic_recovery = true;
+    double speed = 1.0, duration_s = 0;
+    bool ui = false, use_slam = false, automatic_recovery = true;
+    std::string search;
     const apps::SlamAppConfig app_config;
     apps::SlamOutputPaths outputs;
     apps::LidarViewOptions view_options(false); // historical captures retain 360 degrees unless requested
@@ -72,6 +90,17 @@ int main(int argc, char** argv) {
       if (option == "--ui") ui = true;
       else if (option == "--slam") use_slam = true;
       else if (option == "--no-auto-recovery") automatic_recovery = false;
+      else if (option == "--search-backend" && i + 1 < argc) {
+        search = argv[++i];
+        if (search != "voxel" && search != "ikd")
+          throw std::runtime_error("--search-backend must be voxel or ikd");
+      } else if (option == "--duration" && i + 1 < argc) {
+        const std::string value = argv[++i];
+        size_t used = 0;
+        duration_s = std::stod(value, &used);
+        if (used != value.size() || !std::isfinite(duration_s) || duration_s <= 0)
+          throw std::runtime_error("--duration must be positive seconds");
+      }
       else if ((option == "--map" || option == "--ply" || option == "--trajectory" ||
                 option == "--session-report") && i + 1 < argc) {
         const std::filesystem::path path = argv[++i];
@@ -90,6 +119,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("Replay options require the replay command");
     if (!automatic_recovery && !use_slam)
       throw std::runtime_error("--no-auto-recovery requires --slam");
+    if (!search.empty() && !use_slam)
+      throw std::runtime_error("--search-backend requires --slam");
     if (loop_options.enabled && !outputs.session_report.empty())
       outputs.references = outputs.session_report.parent_path() / "referencias.json";
     outputs.validate(use_slam);
@@ -112,6 +143,8 @@ int main(int argc, char** argv) {
     sensors::SensorDataBus::SubscriptionId slam_subscription = 0;
     if (use_slam) {
       slam::VoxelSlamConfig slam_config;
+      if (search == "ikd")
+        slam_config.registration.search_backend = slam::RegistrationSearchBackend::IncrementalKdTree;
       slam_config.automatic_recovery_enabled = automatic_recovery;
       slam_config.structural_references_enabled = loop_options.enabled;
       slam_config.live_loop_closure_enabled = loop_options.enabled;
@@ -152,9 +185,14 @@ int main(int argc, char** argv) {
     auto next_map = started;
 #endif
     std::string failure_reason;
+    bool limited = false;
     uint64_t count = 0, points = 0;
     while (running) {
       auto event = reader.next(); if (!event) break;
+      if (duration_s > 0 && event->arrival_offset_ns >= duration_s * 1e9) {
+        limited = true;
+        break;
+      }
       if (command == "replay" && speed > 0) {
         const long double target_seconds = static_cast<long double>(event->arrival_offset_ns) / 1e9L / speed;
         while (running && std::chrono::duration<long double>(std::chrono::steady_clock::now() - started).count() < target_seconds)
@@ -189,6 +227,9 @@ int main(int argc, char** argv) {
     if (slam_engine) {
       processed.unsubscribe(slam_subscription);
       slam_engine->finish();
+      std::cout << "[ATLAS REPLAY] search_backend=" << (search.empty() ? "voxel" : search)
+                << " elapsed_s=" << std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()
+                << " duration_limited=" << limited << '\n';
       apps::print_slam_status(*slam_engine);
       const auto stop_reason = apps::capture_stop_reason(slam_engine->stats(), true);
       if (failure_reason.empty() && !stop_reason.empty()) {
@@ -218,7 +259,8 @@ int main(int argc, char** argv) {
                 << ", lidar_points=" << points << ")\n";
       return 1;
     }
-    std::cout << (running ? "Complete" : "Interrupted") << ": events=" << count << " lidar_points=" << points << '\n';
+    std::cout << (!running ? "Interrupted" : limited ? "Duration limit" : "Complete")
+              << ": events=" << count << " lidar_points=" << points << '\n';
     return running ? 0 : 130;
   } catch (const std::exception& e) { std::cerr << "[ATLAS CAPTURE] " << e.what() << '\n'; return 1; }
 }

@@ -2,6 +2,7 @@
 #include "CameraPreviewArchive.hpp"
 #include "DirectionalMapView.hpp"
 #include <sqlite3.h>
+#include <algorithm>
 #include <iostream>
 #include <tuple>
 #include <unordered_map>
@@ -99,7 +100,7 @@ void more_than_250k() {
 void directional_exports_match_snapshot() {
   SparseVoxelMap canvas({.voxel_size_m = 1, .max_samples_per_voxel = 1});
   DirectionalMapView coverage(true);
-  // One hidden block and one mixed block; the negative block sorts first.
+  // One hidden block and one mixed block, spanning positive and negative keys.
   const std::array points{
       MapPoint{.x_m = 10.5}, MapPoint{.x_m = 2.5}, MapPoint{.x_m = -8.5},
       MapPoint{.x_m = 1.5, .observation_timestamp_ns = 123}, MapPoint{.x_m = 3.5}};
@@ -121,9 +122,20 @@ void directional_exports_match_snapshot() {
   };
   const auto snapshot = coverage.snapshot(canvas);
   for (const bool full : {false, true}) {
-    const auto streamed = rows(canvas, full, &coverage);
-    REQUIRE(streamed == rows(snapshot, full, nullptr));
+    auto streamed = rows(canvas, full, &coverage);
     REQUIRE(streamed.size() == (full ? 3 : 2));
+    if (full) {
+      size_t index = 0;
+      coverage.for_each(canvas, [&](const MapPoint& p) {
+        REQUIRE(std::get<0>(streamed.at(index++)) == p.x_m);
+      });
+      REQUIRE(index == streamed.size());
+    }
+    // A snapshot is a different map with its own block iteration order.
+    auto copied = rows(snapshot, full, nullptr);
+    std::sort(streamed.begin(), streamed.end());
+    std::sort(copied.begin(), copied.end());
+    REQUIRE(streamed == copied);
   }
   REQUIRE(archive.size() == 4); // Hidden valid colors are still in the archive.
 }

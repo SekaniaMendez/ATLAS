@@ -117,21 +117,7 @@ de cercanía acordado; se puede configurar entre 0.1 y 5 m.
 
 ## Después de capturar
 
-Ctrl+C una sola vez y espera el cierre. `startFusion.sh` conserva RAW, trayectoria,
-mapa y referencias. `startAtlas.sh` también conserva ahora RAW aunque elimine el
-PLY intermedio tras una conversión geométrica válida.
-
-Ejecuta `refineAtlas.sh` con RAW, trayectoria y mapa de **la misma sesión**. El
-[procedimiento offline](OFFLINE_REFINEMENT.md) detalla el comando, los rechazos de
-cierres, la reintegración a 2.5 cm y los controles. Una celda de 2.5 cm no significa
-2.5 cm de exactitud. Los resultados siempre van a un directorio nuevo.
-
-Para volver a extraer CAD del resultado elegido:
-
-```sh
-./createCAD.sh output/refinement/mi-recorrido-refinado/map_refined.ply \
-  output/cad/mi-recorrido-refinado
-```
+Pulsá Ctrl+C una vez y esperá el cierre. Los dos lanzadores entregan la nube para Hephaestus en `~/Dev/PC_DATA/`. Conservá el RAW, los PLY y la trayectoria para revisar la captura. [Archivos de la sesión](CAPTURE_SESSION.md).
 
 La compensación de movimiento en vivo usa una trayectoria local acotada y vuelve
 a velocidad constante si no tiene evidencia suficiente. No integra aceleración
@@ -139,21 +125,11 @@ sin límite ni sustituye un sistema LIO completo. Detalles y pruebas en
 [MOTION_COMPENSATION.md](MOTION_COMPENSATION.md). Para comparar se puede usar
 `--no-motion-compensation`; para desactivar la guía, `--no-structural-references`.
 
-## Red y medidas reales
-
-La MLP local tiene 12 entradas, 16 neuronas ocultas y tres clases: otro, pared y
-suelo. Se ejecuta en C++ sin un servicio externo. El primer entrenamiento usa
-cuatro capturas y etiquetas geométricas provisionales: no había etiquetas
-humanas en las tres colecciones guardadas. Su acuerdo con esas reglas no mide
-reconocimiento semántico real. [Entrenamiento y evaluación](STRUCTURAL_LEARNING.md).
-
-La predicción no confirma una referencia ni altera un plano por sí sola. Aún
-hace falta etiquetar paredes, muebles, suelos y contraejemplos en varios lugares.
+## Medidas reales
 
 Para una comprobación externa, identifica un punto físico y el origen del marco,
 o mide perpendicularmente a la pared. Anota la distancia de cinta/distanciómetro,
-las coordenadas seleccionadas en el mapa y la tolerancia. El formato y la
-herramienta están en [Controles reales](OFFLINE_REFINEMENT.md#controles-reales-respecto-a-un-marco).
+las coordenadas seleccionadas en el mapa y la tolerancia.
 Sin medidas, la exactitud externa permanece desconocida. Un solo escalar no
 resuelve la orientación ni la posición completas del modelo.
 

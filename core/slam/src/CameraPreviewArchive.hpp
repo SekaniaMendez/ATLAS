@@ -24,8 +24,8 @@ class CameraRgbArchive {
   void apply(const SparseVoxelMap& canvas, std::span<MapPoint> points) const;
   [[nodiscard]] size_t size() const;
   [[nodiscard]] size_t count(const SparseVoxelMap& canvas, bool include_uncolored);
-  /// One current measured representative per occupied voxel. Missing RGB is
-  /// gray (140,140,140), has_color=false; valid black remains has_color=true.
+  /// One current measured representative per occupied voxel, in canvas order.
+  /// Missing color is gray (140,140,140) with has_color=false. Black can be valid.
   /// Optional coverage filters the output stream without pruning stored colors.
   void for_each(const SparseVoxelMap& canvas, bool include_uncolored,
                 const std::function<void(const MapPoint&)>& visitor,

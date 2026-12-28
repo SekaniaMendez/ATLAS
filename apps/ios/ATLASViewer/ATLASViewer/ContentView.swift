@@ -16,6 +16,8 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("atlas.viewer.manualHost") private var host = ""
     @State private var showSettings = false
+    @StateObject private var oneX2 = OneX2Remote()
+    @State private var showOneX2 = false
     @AppStorage("atlas.viewer.mapDisplayMode") private var storedMapDisplayMode = ""
     @AppStorage("atlas.viewer.showUncoloredMapPoints") private var showUncoloredPoints =
         PointCloudColorDisplay.showUncoloredByDefault
@@ -27,13 +29,6 @@ struct ContentView: View {
     @State private var referenceControlsRevealed = false
     @State private var topViewRequest = 0
     @State private var followScanner = true
-    @State private var selectedWorkspace = Workspace.map
-
-    private enum Workspace: Hashable {
-        case map
-        case photos
-        case labeling
-    }
 
     private enum MapDisplayMode: String, CaseIterable, Hashable {
         case cloud, structures, mixed
@@ -54,7 +49,7 @@ struct ContentView: View {
     }
 
     private var phoneReferenceID: UInt32? {
-        guard UIDevice.current.userInterfaceIdiom == .phone, selectedWorkspace == .map,
+        guard UIDevice.current.userInterfaceIdiom == .phone,
               showReferenceGuide, !showingMapCameraPreview, connection.isConnected,
               connection.slamStatus?.fatalError != true, connection.cameraSyncStatus?.archiveError != true,
               !capture.isFinishing, camera.controlledCaptureError == nil,
@@ -71,7 +66,11 @@ struct ContentView: View {
     }
 
     private var keepCaptureScreenAwake: Bool {
-        scenePhase == .active && pointCloud.observedRgbOnly &&
+        scenePhase == .active && (oneX2.hasSession || phoneCaptureNeedsScreen)
+    }
+
+    private var phoneCaptureNeedsScreen: Bool {
+        pointCloud.observedRgbOnly &&
             (camera.isControlledCapturePending || capture.isRecording || capture.isFinishing)
     }
 
@@ -117,54 +116,34 @@ struct ContentView: View {
     }
 
     var body: some View {
-        TabView(selection: $selectedWorkspace) {
-            mapWorkspace
-                .tabItem { Label("Mapa", systemImage: "map") }
-                .tag(Workspace.map)
-
-            ZStack {
-                if selectedWorkspace == .photos {
-                    LivePhotoWorkspaceView(host: connection.connectedHost ?? connection.lastHost,
-                                           openSettings: { showSettings = true })
+        mapWorkspace
+            .tint(.cyan)
+            .preferredColorScheme(.dark)
+            .sheet(isPresented: $showOneX2, onDismiss: { oneX2.endSearch() }) { OneX2Panel(remote: oneX2) }
+            .sheet(isPresented: $showSettings) { settings }
+            .onAppear {
+                configureCameraFusion()
+                connection.startBrowsingIfNeeded()
+                captureControl.setForegroundActive(scenePhase == .active)
+            }
+            .onChange(of: calibration.selectedProfileID) { _, _ in configureCameraFusion() }
+            .onChange(of: phoneReferenceID) { _, _ in referenceControlsRevealed = false }
+            .onChange(of: keepCaptureScreenAwake, initial: true) { _, capturing in
+                UIApplication.shared.isIdleTimerDisabled = capturing
+            }
+            .onChange(of: captureControl.rgbMapSessionID, initial: true) { _, session in
+                if session != nil {
+                    showSettings = false
+                    showReferenceHelp = false
                 }
             }
-            .tabItem { Label("Malla", systemImage: "cube") }
-            .tag(Workspace.photos)
-
-            LabelingWorkspaceView()
-                .tabItem { Label("Etiquetar", systemImage: "tag") }
-                .tag(Workspace.labeling)
-        }
-        .tint(.cyan)
-        .preferredColorScheme(.dark)
-        .sheet(isPresented: $showSettings) { settings }
-        .onAppear {
-            configureCameraFusion()
-            connection.startBrowsingIfNeeded()
-            if ProcessInfo.processInfo.arguments.contains("--atlas-label-tab") {
-                selectedWorkspace = .labeling
+            .onChange(of: scenePhase) { _, phase in
+                captureControl.setForegroundActive(phase == .active)
+                if phase == .background {
+                    captureControl.enteredBackground()
+                    oneX2.leaveForeground()
+                }
             }
-            captureControl.setForegroundActive(scenePhase == .active)
-        }
-        .onChange(of: calibration.selectedProfileID) { _, _ in configureCameraFusion() }
-        .onChange(of: phoneReferenceID) { _, _ in referenceControlsRevealed = false }
-        .onChange(of: keepCaptureScreenAwake, initial: true) { _, capturing in
-            UIApplication.shared.isIdleTimerDisabled = capturing
-        }
-        .onChange(of: camera.isControlledCapturePending) { _, pending in
-            if pending { selectedWorkspace = .map }
-        }
-        .onChange(of: captureControl.rgbMapSessionID, initial: true) { _, session in
-            if session != nil {
-                selectedWorkspace = .map
-                showSettings = false
-                showReferenceHelp = false
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            captureControl.setForegroundActive(phase == .active)
-            if phase == .background { captureControl.enteredBackground() }
-        }
     }
 
     private var mapWorkspace: some View {
@@ -309,6 +288,23 @@ struct ContentView: View {
             .accessibilityLabel("Capas del mapa")
             .accessibilityValue(mapDisplayMode.title)
             .disabled(!isSlamView)
+            Button { showOneX2 = true } label: {
+                if isPad {
+                    Label(oneX2.isRecording ? "Grabando" : "ONE X2",
+                          systemImage: oneX2.isRecording ? "record.circle.fill" : "video")
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                } else {
+                    VStack(spacing: 1) {
+                        Image(systemName: oneX2.isRecording ? "record.circle.fill" : "video")
+                        Text("ONE X2").font(.caption2.weight(.semibold))
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            .foregroundStyle(oneX2.isRecording ? Color.red : Color.white)
+            .accessibilityLabel(oneX2.isRecording ? "ONE X2, grabando" : "ONE X2")
+            .accessibilityIdentifier("oneX2Remote")
             Button {
                 showSettings = true
             } label: {
@@ -334,12 +330,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Circle().fill(color).frame(width: 7, height: 7)
-                        if status.isSaved {
-                            Text(status.stage == .revisit ? "Ref. \(status.referenceID) reobservada · \(status.observabilityRank)/3"
-                                                        : "Ref. \(status.referenceID) guardada · \(status.observabilityRank)/3")
-                        } else {
-                            Text(status.title)
-                        }
+                        Text(status.compactTitle)
                         if let guidance = status.guidance, guidance.kind != .floor {
                             Text("· \(guidance.secondaryViews)/3 vistas")
                         }
@@ -467,9 +458,6 @@ struct ContentView: View {
                         .font(.caption2)
                         .foregroundStyle(color)
                 }
-                Text("Modelo de pared · puntuación \(status.wallProbability, specifier: "%.2f")")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
             if let status, status.hasVisibleFrame && (status.stage == .confirmed || status.stage == .revisit) {
                 Text("Referencia \(status.referenceID) · observabilidad \(status.observabilityRank)/3\(status.observabilityRank < 3 ? " · parcial" : " · local")")
@@ -811,7 +799,7 @@ struct ContentView: View {
         } header: {
             Text("Cámara")
         } footer: {
-            Text("La cámara se activa solo al solicitarlo. Puedes ver el mapa y etiquetar capturas con la cámara apagada.")
+            Text("Puedes ver la nube LiDAR con la cámara apagada. La captura conjunta activa la cámara desde la Mac.")
         }
     }
 

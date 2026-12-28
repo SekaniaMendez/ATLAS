@@ -1,6 +1,5 @@
 #include "StructuralReferenceService.hpp"
 #include "LiveMapCorrection.hpp"
-#include "../../../config/models/structural_patch_v1/structural_patch_mlp.hpp"
 #include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
 #include <atlas/slam/SparseVoxelMap.hpp>
@@ -8,7 +7,6 @@
 #include <cmath>
 #include <fstream>
 #include <iomanip>
-#include <numeric>
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
@@ -29,53 +27,12 @@ const char* sector_pose_difference(const PoseEstimate& original,const PoseEstima
 }
 V origin(const geometry::Surface& s) { return {s.origin[0],s.origin[1],s.origin[2]}; }
 V normal(const geometry::Surface& s) { return {s.axes[6],s.axes[7],s.axes[8]}; }
-double wall_probability(const geometry::Surface& surface, const geometry::GeometrySnapshot& scene,
-                        const ReferenceObservation& observation) {
-  if (surface.vertices.size()<3 || observation.points.empty()) return 0.;
-  V center=V::Zero(); for(const auto& p:surface.vertices) center+=V(p[0],p[1],p[2]);
-  center/=surface.vertices.size(); Eigen::Matrix3d covariance=Eigen::Matrix3d::Zero();
-  double lo=1e100,hi=-1e100,radius=0.;
-  for(const auto& p:surface.vertices) {
-    const V d=V(p[0],p[1],p[2])-center; covariance.noalias()+=d*d.transpose();
-    lo=std::min(lo,double(p[2]));hi=std::max(hi,double(p[2]));
-    radius=std::max(radius,(V(p[0],p[1],p[2])-origin(surface)).head<2>().norm());
-  }
-  Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eig(covariance/surface.vertices.size());
-  if(eig.info()!=Eigen::Success) return 0.;
-  std::vector<double> z; z.reserve(observation.points.size());
-  for(const auto& p:observation.points)z.push_back(p.z_m);
-  std::sort(z.begin(),z.end());
-  const double z05=z[size_t(.05*(z.size()-1))], z95=z[size_t(.95*(z.size()-1))];
-  double above=0,below=0;
-  for(const auto& other:scene.surfaces) {
-    if(std::abs(normal(other).z())>.25 || other.area_m2<.15 || other.support_count<80)continue;
-    double r=0,top=-1e100,bottom=1e100;
-    for(const auto& p:other.vertices) {
-      r=std::max(r,(V(p[0],p[1],p[2])-origin(other)).head<2>().norm());
-      top=std::max(top,double(p[2]));bottom=std::min(bottom,double(p[2]));
-    }
-    if((origin(other)-origin(surface)).head<2>().norm()>radius+r+.5)continue;
-    above=std::max(above,top-surface.origin[2]);below=std::max(below,double(surface.origin[2])-bottom);
-  }
-  // Same raw feature contract as the exported local MLP. It proposes only;
-  // all stability/observability gates below are independent geometric checks.
-  const std::array<double,12> features{std::abs(normal(surface).z()),std::log1p(surface.area_m2),
-    std::log1p(surface.support_count),surface.rmse_m,
-    std::log1p(std::sqrt(std::max(0.,12*eig.eigenvalues()[2]))),
-    std::log1p(std::sqrt(std::max(0.,12*eig.eigenvalues()[1]))),hi-lo,
-    (surface.origin[2]-z05)/std::max(z95-z05,.5),z95-z05,above,below,
-    observation.gravity_aligned?1.:0.};
-  const auto prediction=learning::predict_structural_patch(features);
-  return prediction.valid?prediction.probabilities[1]:0.;
-}
 std::array<double,3> array(const V& v) {return {v.x(),v.y(),v.z()};}
 double plane_distance(const StructuralReferenceRecord& record, const geometry::Surface& wall) {
   const V n(record.wall_normal[0],record.wall_normal[1],record.wall_normal[2]);
   return std::abs(n.dot(origin(wall))+record.wall_offset_m);
 }
-// Thin measured vertical faces can belong to square pillars. The MLP was not
-// trained to label pillars; keep the accepted primitive a surface, with its
-// actual measured extent and support. A curved object needs usable planar faces.
+// A square pillar can contribute a narrow measured plane.
 bool narrow_vertical_face(const geometry::Surface& surface) {
   if (surface.vertices.size() < 3 || surface.area_m2 < .20) return false;
   const V tangent = V::UnitZ().cross(normal(surface)).normalized();
@@ -347,17 +304,16 @@ void StructuralReferenceTracker::consume(const ReferenceObservation& observation
     pause(now,observation.motion_issue==ReferenceMotionIssue::None?ReferenceMotionIssue::Movement:observation.motion_issue);
     return;
   }
-  const geometry::Surface* candidate=nullptr;double probability=0;
+  const geometry::Surface* candidate=nullptr;
   bool candidate_is_held=false;
   bool nearby_wall=false;
   for(const auto& s:scene.surfaces) {
-    if(s.kind!=geometry::SurfaceKind::Vertical || s.support_count<80 ||
+    if(s.kind!=geometry::SurfaceKind::Vertical || observation.points.empty() ||
+       s.vertices.size()<3 || s.support_count<80 ||
        s.rmse_m>.025 || std::abs(normal(s).z())>.15)continue;
     const bool narrow=narrow_vertical_face(s);
     if(s.area_m2<.7 && !narrow)continue;
     const double distance=std::abs(normal(s).dot(position(pose)-origin(s)));
-    const double p=wall_probability(s,scene,observation);
-    if(p<.5 && !narrow)continue;
     if(distance<.85) {nearby_wall=true;continue;}
     if(distance>6.)continue;
     const bool same_held=hold_pose_ && std::abs(V(hold_normal_[0],hold_normal_[1],hold_normal_[2]).dot(normal(s)))>.998 &&
@@ -367,7 +323,7 @@ void StructuralReferenceTracker::consume(const ReferenceObservation& observation
     // measured area must not switch between two walls and restart every hold.
     if(!candidate || (same_held && !candidate_is_held) ||
        (same_held==candidate_is_held && s.area_m2>candidate->area_m2)) {
-      candidate=&s;probability=p;candidate_is_held=same_held;
+      candidate=&s;candidate_is_held=same_held;
     }
   }
   if(!candidate) {
@@ -483,7 +439,6 @@ void StructuralReferenceTracker::consume(const ReferenceObservation& observation
   status_.reference_id=upgrade_id?upgrade_id:uint32_t(records_.size()+1);
   status_.origin=array(proposed_origin);
   status_.axes={proposed_x.x(),proposed_x.y(),proposed_x.z(),proposed_y.x(),proposed_y.y(),proposed_y.z(),n.x(),n.y(),n.z()};
-  status_.wall_probability=float(probability);
   if(!observation.imu_stationary || observation.motion_issue!=ReferenceMotionIssue::None) {
     status_.guidance=ReferenceGuidance::None;status_.secondary_views=0;
     status_.guidance_target.reset();status_.guidance_target_timestamp_ns=0;
@@ -561,7 +516,7 @@ void StructuralReferenceTracker::consume(const ReferenceObservation& observation
   record.id=upgrade_id?upgrade_id:uint32_t(records_.size()+1);record.capture_pose=pose;record.last_seen_timestamp_ns=now;
   record.support_updated_timestamp_ns=now;
   record.origin=array(proposed_origin);record.wall_normal=array(n);record.wall_offset_m=offset;
-  record.wall_probability=probability;record.observability_rank=status_.observability_rank;
+  record.observability_rank=status_.observability_rank;
   record.independent_observations=observations_;
   const V x=V::UnitZ().cross(n).normalized(), y=n.cross(x);
   record.axes={x.x(),x.y(),x.z(),y.x(),y.y(),y.z(),n.x(),n.y(),n.z()};
@@ -671,7 +626,6 @@ void StructuralReferenceTracker::mark_verified_revisit(uint32_t id, uint64_t tim
   status_.stage = ReferenceStage::Revisit;
   status_.reference_id = id;
   status_.observability_rank = record.observability_rank;
-  status_.wall_probability = float(record.wall_probability);
   status_.origin = record.origin;
   status_.axes = record.axes;
   status_.held_seconds = status_.required_seconds;
@@ -969,7 +923,7 @@ void StructuralReferenceService::save(const std::filesystem::path& path, const L
   if (correction && !correction->empty())
     for (auto& record : values) record = correction->apply(record);
   std::ofstream out(path);if(!out)throw std::runtime_error("Cannot open reference output: " + path.string());
-  out<<std::setprecision(12)<<"{\"schema\":\"atlas_structural_references_v1\",\"local_only\":true,\"neural_model\":\"structural_patch_v1\",\"neural_model_provisional\":true,\"frames\":[";
+  out<<std::setprecision(12)<<"{\"schema\":\"atlas_structural_references_v1\",\"local_only\":true,\"proposal_method\":\"measured_vertical_plane\",\"frames\":[";
   for(size_t i=0;i<values.size();++i) {
     const auto& r=values[i];if(i)out<<',';
     out<<"{\"id\":\"ref_"<<r.id<<"\",\"origin_m\":["<<r.origin[0]<<','<<r.origin[1]<<','<<r.origin[2]<<"],\"axes_columns\":[";
@@ -988,7 +942,7 @@ void StructuralReferenceService::save(const std::filesystem::path& path, const L
        <<",\"observability_rank\":"<<r.observability_rank<<",\"confirmed_timestamp_ns\":"<<r.capture_pose.timestamp.nanoseconds
        <<",\"last_seen_timestamp_ns\":"<<r.last_seen_timestamp_ns<<",\"independent_observations\":"<<r.independent_observations
        <<",\"support_updated_timestamp_ns\":"<<r.support_updated_timestamp_ns
-       <<",\"wall_probability\":"<<r.wall_probability<<",\"support_points\":"<<r.points.size()<<",\"local_only\":true}";
+       <<",\"support_points\":"<<r.points.size()<<",\"local_only\":true}";
   }
   out<<"],\"accuracy_verified\":false,\"origin_is_virtual_until_physically_identified\":true}\n";
   out.close();

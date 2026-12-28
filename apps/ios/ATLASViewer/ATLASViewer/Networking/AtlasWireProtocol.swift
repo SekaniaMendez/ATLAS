@@ -112,6 +112,14 @@ struct AtlasStructuralReferenceStatus: Equatable {
         message.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
     }
 
+    var compactTitle: String {
+        switch stage {
+        case .confirmed: return "Ref. \(referenceID) guardada · \(observabilityRank)/3"
+        case .revisit: return "Ref. \(referenceID) reobservada · \(observabilityRank)/3"
+        default: return title
+        }
+    }
+
     var progress: Double {
         if isSaved { return 1 }
         guard stage == .holding || isPausedCapture, requiredSeconds > 0 else { return 0 }

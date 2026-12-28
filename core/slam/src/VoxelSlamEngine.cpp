@@ -10,6 +10,7 @@
 #include "CameraColorizer.hpp"
 #include "CameraPreview.hpp"
 #include "LivePhotoSectors.hpp"
+#include "SemanticGuide.hpp"
 #include "CameraPreviewArchive.hpp"
 #include "RecoveryMatcher.hpp"
 #include "RecoveryReferenceHistory.hpp"
@@ -162,6 +163,8 @@ class VoxelSlamEngine::Impl {
         preview_archive_(config_.camera_preview.persist_colors_for_export
             ? std::make_unique<CameraRgbArchive>(config_.camera_preview.rgb_archive_path) : nullptr) {
     validate(config_);
+    if (config_.camera_preview.enabled && !config_.camera_preview.semantic_directory.empty())
+      semantic_ = std::make_unique<SemanticGuide>(config_.camera_preview.semantic_directory);
     if (config_.camera_preview.enabled && !config_.camera_preview.photo_sector_directory.empty())
       photo_sectors_ = std::make_unique<LivePhotoSectors>(config_.camera_preview.photo_sector_directory);
     stats_.live_loop_enabled = config_.live_loop_closure_enabled && config_.structural_references_enabled;
@@ -219,6 +222,7 @@ class VoxelSlamEngine::Impl {
     }
     wake_.notify_all();
     if (worker_.joinable()) worker_.join();
+    if (semantic_) semantic_->finish();
     if (photo_sectors_) photo_sectors_->finish();
     references_.finish();
     std::lock_guard lock(state_mutex_);
@@ -308,10 +312,12 @@ class VoxelSlamEngine::Impl {
     const size_t count = output_view_.size(canvas_);
     const size_t stride = count / maximum + (count % maximum != 0);
     result.reserve(std::min(maximum, count));
-    size_t index = 0;
+    size_t index = 0, next_index = 0;
     output_view_.for_each(canvas_, [&](const MapPoint& point) {
-      if (index++ % std::max<size_t>(1, stride) == 0 && result.size() < maximum)
+      if (index++ >= next_index && result.size() < maximum && (!semantic_ || !semantic_->excluded(point))) {
         result.push_back(point);
+        next_index = index - 1 + std::max<size_t>(1, stride);
+      }
     });
     if (preview) {
       if (preview_colorizer_.active()) {
@@ -336,6 +342,7 @@ class VoxelSlamEngine::Impl {
     wall_indices.clear();
     if (!preview_colorizer_.active()) return {};
     auto result = preview_colors_.colored_points(canvas_, maximum, &output_view_);
+    if (semantic_) std::erase_if(result, [&](const MapPoint& p){ return semantic_->excluded(p); });
     if (reference && reference->stage == ReferenceStage::Holding && stats_.state == TrackingState::Tracking &&
         !stats_.fatal_error && !stats_.recovery_active) {
       if (const auto support = references_.wall_support(*reference); support && !support->cells.empty()) {
@@ -480,6 +487,11 @@ class VoxelSlamEngine::Impl {
     for (size_t i = 0; i < motion_stats.decisions.size(); ++i)
       std::fprintf(metadata.get(), "motion_decision_%s=%llu\n", MotionTrajectory::names[i],
           static_cast<unsigned long long>(motion_stats.decisions[i]));
+    std::fprintf(metadata.get(), "registration_search_backend=%s\n",
+        config_.registration.search_backend == RegistrationSearchBackend::IncrementalKdTree ? "ikd" : "voxel");
+    std::fprintf(metadata.get(), "matching_kd_index_bytes=%zu\n",
+        config_.registration.search_backend == RegistrationSearchBackend::IncrementalKdTree
+            ? matching_.memory_stats().kd_index_bytes : size_t{0});
     std::fprintf(metadata.get(),
         "registration_neighborhoods=adaptive_retry_on_insufficient_support\n"
         "registration_nearest_neighbors=%zu\nregistration_adaptive_minimum_neighbors=%zu\n",
@@ -573,15 +585,21 @@ class VoxelSlamEngine::Impl {
     require_finished();
     std::lock_guard lock(state_mutex_);
     if (!output_view_.size(canvas_)) throw std::runtime_error("Cannot export an empty output SLAM map");
+    size_t count = output_view_.size(canvas_);
+    if (semantic_) output_view_.for_each(canvas_, [&](const MapPoint& p){
+      if (semantic_->excluded(p)) --count;
+    });
     NewFile file(path);
     std::fprintf(file.get(), "ply\nformat ascii 1.0\ncomment ATLAS local SLAM; one measured point per output odometry voxel\n"
+                 "comment yolo_person_points_excluded=%zu\n"
                  "element vertex %zu\nproperty double x\nproperty double y\nproperty double z\n"
                  "property uchar reflectivity\nproperty uchar red\nproperty uchar green\n"
-                 "property uchar blue\nproperty uchar has_color\nend_header\n", output_view_.size(canvas_));
+                 "property uchar blue\nproperty uchar has_color\nend_header\n", output_view_.size(canvas_) - count, count);
     for (const auto& [key, block] : canvas_.blocks()) {
       (void)key;
       for (const auto& voxel : block.voxels) {
         if (voxel.samples.empty() || !output_view_.contains(canvas_, voxel.samples.back())) continue;
+        if (semantic_ && semantic_->excluded(voxel.samples.back())) continue;
         const auto p = map_correction_.apply(voxel.samples.back());
         std::fprintf(file.get(), "%.9f %.9f %.9f %u %u %u %u %u\n", p.x_m, p.y_m, p.z_m,
                      static_cast<unsigned>(p.reflectivity),
@@ -616,9 +634,11 @@ class VoxelSlamEngine::Impl {
     preview_archive_->prune(canvas_);
     const auto* coverage = output_view_.enabled() ? &output_view_ : nullptr;
     size_t count = full ? output_view_.size(canvas_) : preview_archive_->size();
-    if (!full && coverage) {
+    if (semantic_ || (!full && coverage)) {
       count = 0;
-      preview_archive_->for_each(canvas_, false, [&](const MapPoint&) { ++count; }, coverage);
+      preview_archive_->for_each(canvas_, full, [&](const MapPoint& p) {
+        if (!semantic_ || !semantic_->excluded(p)) ++count;
+      }, coverage);
     }
     preview_archive_->checkpoint();
     NewFile file(path);
@@ -636,6 +656,7 @@ class VoxelSlamEngine::Impl {
         full ? "all stable vertices; has_color=0 means no accepted camera RGB"
              : "only stable vertices with accepted provisional RGB", count);
     preview_archive_->for_each(canvas_, full, [&](const MapPoint& original) {
+      if (semantic_ && semantic_->excluded(original)) return;
       const auto point = map_correction_.apply(original);
       std::fprintf(file.get(), "%.9f %.9f %.9f %u %u %u %u %u\n",
           point.x_m, point.y_m, point.z_m, static_cast<unsigned>(point.reflectivity),
@@ -1503,8 +1524,10 @@ class VoxelSlamEngine::Impl {
       const auto associate=[&](const PreviewScan& recent) {
         std::shared_ptr<const sensors::CameraRgbFrame> image;
         const auto colors = preview_colorizer_.project(recent.points, recent.end, recent.begin,
-                                                     photo_sectors_ ? &image : nullptr);
+                                                      semantic_ || photo_sectors_ ? &image : nullptr);
         if (!preview_colorizer_.active()) return;
+        if (semantic_ && recent.pose.segment_id == accepted.segment_id && recent.reliable && reliable)
+          semantic_->offer(recent.pose, image, recent.world, colors);
         if (photo_sectors_ && recent.pose.segment_id == accepted.segment_id && recent.reliable && reliable)
           photo_sectors_->offer(recent.pose, std::move(image), recent.world, colors);
         for (auto color : colors) {
@@ -1620,6 +1643,7 @@ class VoxelSlamEngine::Impl {
   CameraPreviewColorizer preview_colorizer_;
   mutable CameraPreviewCache preview_colors_; // state_mutex_; presentation only
   std::unique_ptr<CameraRgbArchive> preview_archive_; // opt-in disk history, never a SLAM map
+  std::unique_ptr<SemanticGuide> semantic_;
   std::unique_ptr<LivePhotoSectors> photo_sectors_;
   struct PreviewScan {
     PoseEstimate pose;

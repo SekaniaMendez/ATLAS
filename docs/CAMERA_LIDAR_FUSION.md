@@ -1,4 +1,10 @@
-# Cámara como evidencia complementaria del lienzo
+# Color de cámara durante la captura
+
+El modo habitual de `./startFusion.sh` proyecta los píxeles visibles del iPhone sobre los puntos LiDAR y conserva el color **provisional** en [mediciones.laz](CAPTURE_SESSION.md). La [guía YOLO](GUIA_YOLO.md) usa esas mismas observaciones para indicar huecos de cobertura y excluir retornos asociados a personas. El RGB provisional no desplaza los puntos ni confirma celdas del SLAM.
+
+## Modo de fusión con calibración verificada
+
+Las condiciones de esta sección corresponden al modo estricto de `--camera-alignment`. La [captura habitual](FUSION_SESSION.md) usa el perfil provisional con sincronización continua.
 
 El iPhone envía RGB al proceso `atlas_livox_probe --slam` por la misma conexión TCP
 47777 que recibe la nube. La opción **Enviar color al filtro** controla el envío.

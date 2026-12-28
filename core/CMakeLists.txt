@@ -8,6 +8,7 @@ set(ATLAS_CORE_SOURCES
   preprocessing/src/LiDARFilter.cpp
   preprocessing/src/SensorPreprocessor.cpp
   slam/src/SparseVoxelMap.cpp
+  slam/src/IncrementalKdTree.cpp
   slam/src/VoxelRegistration.cpp
   slam/src/RecoveryMatcher.cpp
   slam/src/RecoveryReferenceHistory.cpp
@@ -20,6 +21,7 @@ set(ATLAS_CORE_SOURCES
   slam/src/CameraColorizer.cpp
   slam/src/ContinuousCameraSync.cpp
   slam/src/LivePhotoSectors.cpp
+  slam/src/SemanticGuide.cpp
   slam/src/CameraRgbStorage.cpp
   slam/src/CameraPreviewArchive.cpp
   geometry/src/LiveGeometry.cpp

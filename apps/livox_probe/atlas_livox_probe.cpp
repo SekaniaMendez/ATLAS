@@ -85,7 +85,7 @@ int run_probe(int argc, char** argv) {
   const atlas::apps::SlamAppConfig app_config;
   atlas::apps::SlamOutputPaths outputs;
   std::string record_directory, metadata_path;
-  std::filesystem::path photo_directory;
+  std::filesystem::path semantic_directory, photo_directory;
   atlas::apps::CameraFusionOptions camera_options;
   atlas::apps::CameraPreviewOptions preview_options;
   atlas::slam::VoxelSlamConfig slam_config;
@@ -101,8 +101,10 @@ int run_probe(int argc, char** argv) {
       continue;
     } else if ((argument == "--record" || argument == "--metadata") && i + 1 < argc) {
       (argument == "--record" ? record_directory : metadata_path) = argv[++i];
+    } else if (argument == "--semantic-guide" && i+1<argc && !std::string(argv[i+1]).starts_with("--")) {
+      semantic_directory = argv[++i];
     } else if (argument == "--photo-sectors" && i+1<argc && !std::string(argv[i+1]).starts_with("--")) {
-      photo_directory=argv[++i];
+      photo_directory = argv[++i];
     } else if (argument == "--slam") {
       use_slam = true;
     } else if (argument == "--require-ui") {
@@ -147,12 +149,15 @@ int run_probe(int argc, char** argv) {
                    "                   --rgb-preview-rotation MATRIX --rgb-preview-translation VECTOR]\n"
                    "                  [--rgb-preview-display-voxels 2000000]\n"
                    "                  [--rgb-preview-ply NEW_FILE] [--rgb-full-ply NEW_FILE] [--rgb-archive NEW_SQLITE]\n"
-                   "                  [--photo-sectors NEW_DIRECTORY] (requires RGB preview)\n"
+                   "                  [--semantic-guide DIRECTORY] (local YOLO worker and RGB preview)\n"
+                   "                  [--photo-sectors NEW_DIRECTORY] (live provisional photo export and RGB preview)\n"
                    "Camera clocks require measured alignment; TYPE: unsynchronized, ptp, gps.\n"
                    "RGB preview requires all six options and --slam; excludes --camera-* and never verifies fusion.\n"
                    "Preview transform is native ARKit camera <- LiDAR (row-major rotation, translation in meters).\n"
                    "--rgb-preview-ply requires RGB preview; saves only camera-colored vertices after capture,\n"
                    "including a zero-vertex PLY when no RGB was captured. This archive remains provisional.\n"
+                   "--rgb-full-ply preserves --ply row order, XYZ and reflectivity, with provisional RGB and has_color.\n"
+                   "RGB export capability: atlas_rgb_order=slam_v1\n"
                    "SLAM starts in a local metric frame. Keep the sensor still during IMU initialization.\n"
                    "Local tracking recovery is enabled by default; return near the last mapped area if tracking is lost.\n"
                    "Live loop closure corrects the local pose on a verified structural reference revisit.\n"
@@ -170,8 +175,11 @@ int run_probe(int argc, char** argv) {
   loop_options.validate(use_slam);
   slam_config.live_loop_closure_enabled = loop_options.enabled && slam_config.structural_references_enabled;
   slam_config.camera_preview = preview_options.config(use_slam, camera_options.specified());
+  if (!semantic_directory.empty() && !slam_config.camera_preview.enabled)
+    throw std::runtime_error("--semantic-guide requires RGB preview");
   if (!photo_directory.empty() && !slam_config.camera_preview.enabled)
     throw std::runtime_error("--photo-sectors requires RGB preview");
+  slam_config.camera_preview.semantic_directory = semantic_directory;
   slam_config.camera_preview.photo_sector_directory = photo_directory;
   slam_config.camera_fusion = camera_options.config(use_slam);
   slam_config.view_mask = view_options.tracking_mask();
