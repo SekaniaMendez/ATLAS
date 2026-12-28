@@ -19,17 +19,22 @@ def publish_status(folder, state, message, **details):
     temporary.replace(folder / "status.json")
 
 
+def guide_unavailable_reason(enabled, weights=WEIGHTS):
+    """Check local assets without loading the network or contacting sensors."""
+    if not enabled:
+        return "Se necesita la cámara RGB con alineación temporal y espacial."
+    if not weights.is_file() or not (ASSETS / "mobileclip_blt.ts").is_file():
+        return "Faltan pesos locales. Ejecuta tools/fusion/setup_survey_yolo.sh."
+    if any(find_spec(name) is None for name in ("ultralytics", "clip", "cv2", "torch", "numpy")):
+        return "Faltan dependencias YOLO en el Python de captura."
+    return None
+
+
 @contextmanager
-def semantic_capture(session, enabled):
+def semantic_capture(session, enabled, weights=WEIGHTS, outlet_weights=None):
     folder = Path(session) / "semantic"
     folder.mkdir()
-    reason = None
-    if not enabled:
-        reason = "Se necesita la cámara RGB con alineación temporal y espacial."
-    elif not WEIGHTS.is_file() or not (ASSETS / "mobileclip_blt.ts").is_file():
-        reason = "Faltan pesos locales. Ejecuta tools/fusion/setup_survey_yolo.sh."
-    elif any(find_spec(name) is None for name in ("ultralytics", "clip", "cv2", "torch", "numpy")):
-        reason = "Faltan dependencias YOLO en el Python activo."
+    reason = guide_unavailable_reason(enabled, weights)
     if reason:
         print("[ATLAS YOLO] Filtro y guía inactivos. " + reason, flush=True)
         publish_status(folder, "unavailable", reason)
@@ -38,7 +43,11 @@ def semantic_capture(session, enabled):
     publish_status(folder, "starting", "Cargando el modelo local.")
     env = dict(os.environ, YOLO_AUTOINSTALL="false", YOLO_OFFLINE="true",
                YOLO_CONFIG_DIR=str(ROOT / "build/yolo-config"), MPLCONFIGDIR=str(ROOT / "build/yolo-config"))
-    command = [sys.executable, str(Path(__file__).with_name("semantic_worker.py")), str(folder.resolve())]
+    command = [sys.executable, str(Path(__file__).with_name("semantic_worker.py")),
+               str(folder.resolve()), str(weights.resolve())]
+    if outlet_weights is not None:
+        command.append(str(outlet_weights.resolve()))
+        print("[ATLAS YOLO] Segunda inferencia para tomas eléctricas activada.", flush=True)
     proc = subprocess.Popen(command, env=env, start_new_session=True)
     try:
         yield folder

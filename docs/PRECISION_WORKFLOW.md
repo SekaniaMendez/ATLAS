@@ -117,7 +117,7 @@ de cercanía acordado; se puede configurar entre 0.1 y 5 m.
 
 ## Después de capturar
 
-Pulsá Ctrl+C una vez y esperá el cierre. Los dos lanzadores conservan el RAW, la nube PLY y la trayectoria. Copiá la carpeta completa al programa de reconstrucción para refinar el recorrido o exportar CAD. [Archivos de la sesión](CAPTURE_SESSION.md).
+Pulsá Ctrl+C una vez y esperá el cierre. Los dos lanzadores entregan la nube para Hephaestus en `~/Dev/PC_DATA/`. Conservá el RAW, los PLY y la trayectoria para revisar la captura. [Archivos de la sesión](CAPTURE_SESSION.md).
 
 La compensación de movimiento en vivo usa una trayectoria local acotada y vuelve
 a velocidad constante si no tiene evidencia suficiente. No integra aceleración
@@ -129,7 +129,7 @@ sin límite ni sustituye un sistema LIO completo. Detalles y pruebas en
 
 Para una comprobación externa, identifica un punto físico y el origen del marco,
 o mide perpendicularmente a la pared. Anota la distancia de cinta/distanciómetro,
-las coordenadas seleccionadas en el mapa y la tolerancia. El programa ATLAS-Reconstruction incluye el formato de controles para el ajuste posterior.
+las coordenadas seleccionadas en el mapa y la tolerancia.
 Sin medidas, la exactitud externa permanece desconocida. Un solo escalar no
 resuelve la orientación ni la posición completas del modelo.
 

@@ -1,0 +1,17 @@
+[Unit]
+Description=ATLAS - puente local MID-360 y Wi-Fi
+After=NetworkManager.service
+Requires=NetworkManager.service
+
+[Service]
+Type=simple
+RuntimeDirectory=atlas-campo
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/atlas-pi _start
+ExecStopPost=/usr/local/bin/atlas-pi _restore
+TimeoutStopSec=90
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ProtectSystem=strict

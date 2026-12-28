@@ -7,6 +7,10 @@ add_executable(atlas_calibration_export calibration_export/atlas_calibration_exp
 target_link_libraries(atlas_calibration_export PRIVATE atlas_core)
 
 add_executable(atlas_capture capture/atlas_capture.cpp)
+add_executable(atlas_dense capture/atlas_dense.cpp)
+target_link_libraries(atlas_dense PRIVATE atlas_core Eigen3::Eigen)
+target_include_directories(atlas_dense PRIVATE
+  ${PROJECT_SOURCE_DIR}/core/slam/src ${PROJECT_SOURCE_DIR}/core/preprocessing/src)
 if(TARGET atlas_ui_stream)
   target_link_libraries(atlas_capture PRIVATE atlas_ui_stream)
   target_compile_definitions(atlas_capture PRIVATE ATLAS_HAS_UI_STREAM=1)

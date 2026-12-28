@@ -1,4 +1,5 @@
 #include <atlas/slam/SparseVoxelMap.hpp>
+#include "IncrementalKdTree.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -45,6 +46,28 @@ void validate_bounds(const std::optional<MapBounds>& bounds) {
 }
 
 }  // namespace
+
+SparseVoxelMap::KdCache::KdCache() = default;
+SparseVoxelMap::KdCache::~KdCache() = default;
+SparseVoxelMap::KdCache::KdCache(KdCache&&) noexcept = default;
+SparseVoxelMap::KdCache& SparseVoxelMap::KdCache::operator=(KdCache&&) noexcept = default;
+SparseVoxelMap::KdCache::KdCache(const KdCache&) {}
+SparseVoxelMap::KdCache& SparseVoxelMap::KdCache::operator=(const KdCache&) {
+  index.reset();
+  return *this;
+}
+
+void SparseVoxelMap::update_index(const VoxelKey& key, const Voxel* voxel) {
+  // Geometry is already committed. Drop a failed cache and let the next
+  // indexed query rebuild it, preserving insert/erase and notification semantics.
+  try {
+    kd_.index->update(key, voxel);
+  } catch (const std::bad_alloc&) {
+    kd_.index.reset();
+  } catch (const std::length_error&) {
+    kd_.index.reset();
+  }
+}
 
 VoxelRows::VoxelRows(const VoxelRows& other) {
   for (size_t i = 0; i < rows_.size(); ++i)
@@ -205,6 +228,7 @@ VoxelInsertResult SparseVoxelMap::insert(const MapPoint& point) {
   block.revision = ++revision_;
   block.change_pending = true;
   removed_blocks_.erase(address.block);
+  if (kd_.index && slot->hit_count == 1) update_index(*key, slot);
   return VoxelInsertResult::Inserted;
 }
 
@@ -229,6 +253,7 @@ void SparseVoxelMap::replace_samples(const VoxelKey& key, std::vector<MapPoint> 
   if (!voxel.hit_count) {
     --voxel_count_;
     --block.occupied_voxel_count;
+    if (kd_.index) update_index(key, nullptr);
     if (block.voxels.release_if_empty(address.local_index)) --allocated_rows_;
   }
   block.revision = ++revision_;
@@ -321,6 +346,12 @@ std::vector<VoxelNeighbor> SparseVoxelMap::neighbors(const VoxelKey& center, uin
   return result;
 }
 
+std::vector<VoxelNeighbor> SparseVoxelMap::kd_neighbors(const VoxelKey& center, uint32_t radius) const {
+  if (radius > 8) throw std::invalid_argument("SparseVoxelMap neighborhood radius must be <=8");
+  if (!kd_.index) kd_.index = std::make_unique<IncrementalKdTree>(*this);
+  return kd_.index->neighbors(center, radius);
+}
+
 MapChanges SparseVoxelMap::take_changes() {
   MapChanges result{revision_, reset_pending_, bounds_changed_pending_, {}};
   result.blocks.reserve(pending_blocks_.size());
@@ -352,7 +383,8 @@ VoxelMapMemoryStats SparseVoxelMap::memory_stats() const noexcept {
       result.sample_capacity_bytes += voxel.samples.capacity() * sizeof(MapPoint);
     }
   }
-  result.estimated_bytes = sizeof(*this) + result.block_storage_bytes + result.sample_capacity_bytes +
+  result.kd_index_bytes = kd_.index ? kd_.index->estimated_bytes() : 0;
+  result.estimated_bytes = sizeof(*this) + result.kd_index_bytes + result.block_storage_bytes + result.sample_capacity_bytes +
       blocks_.bucket_count() * sizeof(void*) + pending_blocks_.capacity() * sizeof(BlockKey);
   result.estimated_bytes += removed_blocks_.bucket_count() * sizeof(void*) +
       removed_blocks_.size() * sizeof(decltype(removed_blocks_)::value_type);
@@ -363,6 +395,7 @@ void SparseVoxelMap::reserve_blocks(size_t block_capacity) { blocks_.reserve(blo
 
 void SparseVoxelMap::clear() {
   require_revision_capacity();
+  kd_.index.reset();
   blocks_.clear();
   pending_blocks_.clear();
   removed_blocks_.clear();

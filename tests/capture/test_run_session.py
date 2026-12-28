@@ -4,6 +4,8 @@ No network sockets, LiDAR SDK or live sensor processes are started.
 """
 
 import json
+import laspy
+import os
 from pathlib import Path
 import signal
 import subprocess
@@ -85,6 +87,7 @@ class SessionTests(unittest.TestCase):
         if keep:
             command.append("--keep-source")
         self.process = subprocess.Popen(command, cwd="/tmp", stdout=subprocess.PIPE,
+                                        env={**os.environ, "HOME": str(self.root)},
                                         stderr=subprocess.STDOUT, text=True, start_new_session=True)
 
     def wait_marker(self, marker):
@@ -114,10 +117,21 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(status["state"], "complete")
         manifest = json.loads(index.read_text())
         self.assertEqual(manifest["schema"], "atlas-session")
-        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(manifest["version"], 2)
         self.assertEqual(manifest["status"], "complete")
         self.assertLessEqual(manifest["started_utc"], manifest["finished_utc"])
-        self.assertEqual(manifest["point_cloud"], dict(path="mediciones.ply", units="m", frame="slam_local", format="ply"))
+        self.assertEqual(manifest["source_ply"], "mediciones.ply")
+        cloud = manifest["point_cloud"]
+        self.assertEqual((cloud["path"], cloud["units"], cloud["frame"], cloud["format"]),
+                         ("mediciones.laz", "m", "slam_local", "laz"))
+        self.assertEqual((cloud["points"], cloud["colored_points"]), (3, 0))
+        delivery = self.root / "Dev/PC_DATA" / f"{session.name}-{status['session_id'][:8]}.laz"
+        self.assertEqual(cloud["published_path"], str(delivery))
+        self.assertTrue(delivery.samefile(session / cloud["path"]))
+        self.assertIn(str(delivery), output)
+        saved = laspy.read(delivery)
+        self.assertTrue(saved.header.are_points_compressed)
+        self.assertEqual(saved["has_color"].tolist(), [0, 0, 0])
         for entry in (manifest["point_cloud"], manifest["trajectory"], manifest["raw"]):
             self.assertTrue((session / entry["path"]).is_file())
         self.assertTrue((session / manifest["calibration"]["livox_config"]).is_file())
@@ -151,6 +165,9 @@ class SessionTests(unittest.TestCase):
         manifest = json.loads((session / "atlas-session.json").read_text())
         self.assertEqual(manifest["status"], "partial")
         self.assertIsNone(manifest[key])
+        self.assertIsNone(manifest["point_cloud"])
+        self.assertFalse((session / "mediciones.laz").exists())
+        self.assertEqual(list((self.root / "Dev/PC_DATA").glob("*.laz")), [])
 
     def test_empty_ply_marks_session_partial(self):
         self.start({"empty_ply": True})

@@ -14,7 +14,7 @@ teléfono recibe una muestra de ocho millones y la Mac conserva todos los puntos
 Cada recorrido tiene su propio archivo. Si la transferencia falla, la ruta de
 la copia compacta en la Mac aparece en la terminal y en `session.json`.
 
-El modo habitual conserva las fotos originales y las poses de ARKit y las copia a la Mac al terminar. Usá `--stream-only` para una salida con vista RGB sin archivo de originales. El índice de entrega es `atlas-session.json`. [Formato de sesión](CAPTURE_SESSION.md).
+El modo habitual conserva las fotos originales y las poses de ARKit y las copia a la Mac al terminar. Usá `--stream-only` para una salida con vista RGB sin archivo de originales. El índice local `atlas-session.json` identifica el LAZ de entrega. [Formato de sesión](CAPTURE_SESSION.md).
 
 Con la cámara calibrada y las observaciones alineadas, la guía YOLO muestra la cobertura de los objetos visibles y filtra retornos asociados a personas. [Guía YOLO y alcance del filtrado](GUIA_YOLO.md).
 
@@ -40,56 +40,16 @@ Comprueba el enlace desde la Mac sin grabar:
 
 Para capturar con toda la cobertura horizontal del LiDAR, quita `--check` y añade
 `--lidar-view all`. El modo `./startAtlas.sh --lidar-wifi-bridge` también acepta
-ese puente y guarda su nube PLY cuando termina la captura. La Mac
+ese puente y guarda su nube LAZ cuando termina la captura. La Mac
 ejecuta el SLAM y conserva los datos recibidos. Para validar el montaje, compara
 una captura breve por Wi-Fi con una por Ethernet y revisa la continuidad de la
 trayectoria y de los retornos. La ONE X2 puede grabar en su tarjeta durante ambas.
 
-## Mallas fotográficas durante el recorrido
+## Entrega a Hephaestus
 
-Con el iPhone y el MID-360 en el montaje configurado, ejecuta:
+El archivo `mediciones.laz` reúne todas las mediciones estables de la vista seleccionada tras el filtro de personas. El mapa del iPhone solo muestra las que tienen RGB. Una pared fuera del encuadre sigue aportando geometría al LAZ. La máscara `has_color` permite separar las zonas sin color de los píxeles negros observados. El perfil actual marca su color como provisional mediante `color_source=2`.
 
-```sh
-./startFusion.sh --sectores-foto
-```
-
-Este modo conserva los JPEG originales y las poses en el iPhone y los copia al terminar. Durante la marcha, la Mac usa las imágenes RGB transmitidas y los retornos LiDAR asociados a cada exposición para escribir mallas provisionales. Tras iniciar el seguimiento, realiza giros suaves hasta que el RGB se sincronice. Mantén el objeto en el encuadre y desplázate en arco para ver sus costados. La terminal muestra el número de sector y de vistas incorporadas.
-
-Para ver la malla a medida que caminas, abre **Malla** en la app ATLAS Viewer actualizada del iPhone que captura. En un segundo iPad abre en Safari la dirección local que imprime la terminal, con el puerto `47778`. El visor lee los sectores por HTTP y permite girarlos con un dedo y acercarlos con dos. Así el iPhone mantiene su conexión de captura en el puerto `47777`. Ambos dispositivos deben poder alcanzar la dirección de la Mac en la red local.
-
-### Tomas, tableros y caras pendientes durante la captura
-
-Ejecuta `./startFusion.sh --clasificar-en-vivo` en la Mac y abre **Malla → Objetos** en el iPhone. En el iPad puedes usar **Objetos** en la misma página de Safari. La Mac analiza las fotos que el escáner publica al incorporar una vista al sector. El visor muestra la foto analizada y sus contornos. Si la inferencia se retrasa, el clasificador da prioridad a la vista más reciente. La captura de LiDAR y la inferencia corren en procesos separados.
-
-Una toma puede estar identificada con RGB y continuar pendiente de medición. Con suficientes retornos dentro del contorno, el visor estima el centro en coordenadas locales de SLAM y el ancho y alto de la superficie visible. La lista de caras distingue las superficies observadas de las pendientes. Al volver a mirar el frente desde otro ángulo, la trasera sigue pendiente. En una toma empotrada puede quedar oculta durante todo el recorrido.
-
-Para las tomas de pared, el clasificador también reúne los retornos de distintas exposiciones del mismo tramo de seguimiento SLAM. Compara la posición y los contornos entre fotos y estima el plano de la pared usando los retornos que rodean la toma. Publica una malla local del frente cuando encuentra retornos salientes compatibles. El acumulador agrupa puntos en celdas de 5 mm y limita las aristas a 3,5 cm. Estas escalas gobiernan la triangulación provisional. La precisión de la medida depende del registro entre cámara y LiDAR y de la distribución de los retornos.
-
-Abre la ficha de la toma y pulsa **Ver en malla 3D**. Alterna **Última vista** y **Acumulado** para comparar el mismo detalle desde el mismo encuadre. Los puntos de una foto pueden aparecer antes de que haya suficientes para formar triángulos. El visor indica el próximo ángulo con respecto a la última foto utilizada de esa toma. Desplázate en arco por el lado accesible de la pared, manteniendo la toma en cuadro. Un ángulo que ya tenga una foto puede seguir pendiente si allí faltan retornos que sostengan la superficie. Las observaciones y la superficie en coordenadas SLAM quedan en `objetos-en-vivo/observaciones` y `objetos-en-vivo/superficies` dentro de la sesión.
-
-Para ubicar un logo, selecciona **Marcar rótulo** y toca puntos a lo largo del contorno del emblema en la foto congelada. Cierra la selección con **Medir rótulo**. La selección se guarda en la Mac junto con el identificador de la vista. Su tamaño en metros requiere retornos que cubran la región. Para medir la placa completa, marca el contorno de la placa.
-
-Los polígonos, fotografías de referencia, medidas provisionales y soporte quedan vinculados por sector y marca de tiempo. La carpeta `objetos-en-vivo/observaciones` de la sesión conserva cada observación. `sectores-foto/sector-N/TIMESTAMP.pts` contiene sus retornos proyectados en registros little-endian de cinco números float32 (píxeles u, v y posición SLAM x, y, z en metros). Los puntos y caras del lado oculto quedan pendientes para trabajo posterior.
-
-El modo de clasificación usa el Python activo con las dependencias YOLO, los activos de `build/yolo-assets` y el modelo del ensayo en `output/malla-fotografica/ensayo-tomas-tableros/modelo/tomas-tableros-s.pt`. Puedes seleccionar otro checkpoint de tomas con `--modelo-tomas`. La instalación local de YOLO se prepara con `tools/fusion/setup_survey_yolo.sh`. El clasificador utiliza el detector ajustado para ubicar las tomas y el original para tableros. Cuando ambos detectan la misma toma con suficiente solape utiliza el contorno original.
-
-Para inspeccionar una captura guardada desde un navegador de la Mac, ejecuta `python3 tools/fusion/live_photo_server.py --sectors /ruta/a/sectores-foto` y abre la dirección indicada. Para verla en un iPad, añade `--bind IP_WIFI_DE_LA_MAC` usando la dirección de la interfaz compartida con el iPad.
-
-También puedes abrir otra terminal en la raíz de ATLAS y ejecutar el visor en Blender:
-
-```sh
-/Applications/Blender.app/Contents/MacOS/Blender --factory-startup --python tools/fusion/watch_photo_sectors_blender.py -- --latest output/fusion
-```
-
-El visor crea una escena en Blender y comprueba las publicaciones de la Mac cada medio segundo. Abre los cuatro sectores más recientes, actualiza sus fotografías y centra la vista al empezar un sector nuevo. Puedes girar la vista con los controles de Blender. Usa `--sectors /ruta/de/la/sesion/sectores-foto` en lugar de `--latest output/fusion` para seguir una sesión concreta. Los sectores anteriores se conservan en disco. En el iPhone, la pestaña Mapa muestra los puntos RGB.
-
-Cada `sectores-foto/sector-N/sector.obj` se puede importar también en Blender en metros, con Y hacia delante y Z hacia arriba. Conserva el material MTL y las fotos TGA en la misma carpeta. Los sectores comparten el marco local de la odometría.
-
-La exportación crea triángulos entre retornos cercanos que se proyectan sobre celdas vecinas de una misma foto. Añade parches de nuevas posiciones de cámara y omite caras cuyo centro ya está cubierto en la misma celda de 3,5 cm. Empieza otro sector tras un cambio de segmento de seguimiento, al alejarse más de 2 m del inicio del sector o tras ocho vistas. Cada sector puede contener varios objetos. La malla en vivo usa la resolución del flujo RGB. El refinamiento de contornos pequeños con los originales y la inspección desde fotos reservadas se realizan después del recorrido.
-
-### Procesar un recorrido guardado
-
-Copiá la carpeta completa de captura al equipo de reconstrucción. El repositorio ATLAS-Reconstruction incluye el procesamiento fotográfico, el ensayo de alineación temporal, las comprobaciones de textura y la exportación a GLB. Los resultados se escriben fuera de la sesión original.
+Espera el mensaje **LAZ verificado** y revisa el estado final. Si el porcentaje de puntos con RGB es bajo, comprueba el montaje y la sincronización y recorre las zonas de interés desde varios ángulos. Consulta el [formato de entrega](CAPTURE_SESSION.md).
 
 ## Preparar y arrancar
 
@@ -234,14 +194,16 @@ Para aislar componentes durante una prueba existen `--without-camera` y
 
 ## Archivos y estado final
 
-La carpeta por defecto es `output/fusion/FECHA-HORA-identificador/`:
+La nube para Hephaestus se guarda en `~/Dev/PC_DATA/<sesión>-<id>.laz`. La opción `--output` permite elegir la carpeta de sesión, que por defecto es `output/fusion/FECHA-HORA-identificador/`. El destino de la nube en `PC_DATA` se mantiene en ambos casos.
 
 | Ruta | Contenido |
 | --- | --- |
+| `mediciones.laz` | Acceso desde la sesión a la nube completa con reflectividad, RGB y procedencia. |
+| `atlas-session.json` | Estado, cobertura de RGB y rutas relativas de las fuentes. |
 | `session.json` | UUID común, opciones, procesos, estado final, errores y ubicación exacta de la captura del iPhone. |
 | `lidar/raw/` | Registro original de LiDAR e IMU. |
 | `lidar/mediciones.ply` | Puntos exportados por la captura. |
-| `lidar/modelo_completo_rgb.ply` | Exportación mixta opcional del supervisor Python en modo manual. |
+| `lidar/modelo_completo_rgb.ply` | Nube intermedia para asociar el color provisional al LAZ en el mismo orden que las mediciones. |
 | `lidar/rgb_archive.sqlite` | Archivo incremental RGB en disco, sin límite fijo de puntos. |
 | `lidar/modelo_rgb_provisional.ply` | Con `--rgb-preview`: copia con los puntos estables que recibieron RGB de cámara, incluidos los negros. |
 | `lidar/modelo_rgb_provisional.json` | Cantidad de puntos, estado y procedencia de esa copia de color no verificado. |
@@ -297,7 +259,7 @@ retornos dentro de la imagen, con seguimiento de cámara normal, la lente y
 transformación esperadas y una diferencia temporal admitida para esta vista
 (50 ms incluyendo incertidumbre). No acredita precisión ni cubre toda la escena.
 
-Al iniciar la captura RGB, la app abre **Mapa**. La nube contiene únicamente
+Al iniciar la captura RGB, la app abre **Mapa**. La vista del iPhone contiene únicamente
 puntos con color de cámara, incluido el negro observado. La Mac selecciona esos
 puntos antes de aplicar el límite por actualización y enviarlos al iPhone.
 El SLAM y el detector de referencias conservan la geometría LiDAR que necesitan.
@@ -311,7 +273,7 @@ enlace lento se omiten imágenes mientras termina el envío anterior. Con `--sav
 La línea cian sigue las poses aceptadas del sensor. **Capas → Guía de referencias**
 muestra el identificador, el avance y el marcador del candidato cuando hay
 evidencia del sector. Ambas guías funcionan mientras se espera la sincronización
-RGB y se dibujan sobre la nube. El PLY contiene los puntos coloreados.
+RGB y se dibujan sobre la nube. El PLY enviado al teléfono contiene los puntos coloreados.
 
 Mientras avanza la captura de una referencia, el iPhone resalta en **magenta**
 los puntos RGB visibles que coinciden con las muestras usadas al ajustar la pared.
@@ -392,18 +354,17 @@ válido, incluyendo negro. Si no hubo color válido, tiene cero vértices y esta
 `no_colored_points`. Incluye campos `red`, `green`, `blue` y `has_color`.
 El JSON indica conteos y procedencia. Sólo se colorea lo observado
 por la cámara y alineado temporalmente; 400 m² de área no garantizan cobertura
-RGB completa, precisión ni cierre de bucles. Son nubes para reconstrucción 3D,
-no una malla. El SLAM sigue siendo el prototipo local anterior.
+RGB completa, precisión ni cierre de bucles. La nube de entrega conserva también los puntos sin color.
 El visor geométrico de escritorio actual todavía ignora esos atributos RGB al
 reabrir un PLY. La vista en vivo del iPhone sí usa los colores.
 
 GNSS se registra como observaciones de control: no modifica el SLAM en vivo.
-Con `--georeference-config RUTA_JSON` el supervisor guarda el perfil de montaje y relojes en la sesión. ATLAS-Reconstruction utiliza ese perfil con las observaciones GNSS y la trayectoria para evaluar el ajuste al marco geográfico.
+Con `--georeference-config RUTA_JSON` el supervisor guarda el perfil de montaje y relojes en la sesión. La nube permanece en el marco local del SLAM hasta realizar un ajuste geográfico independiente.
 
 ## Verificación sin sensores
 
 ```sh
-python3 -m unittest discover -s tests/fusion -v
+build/atlas-capture/bin/python -m unittest discover -s tests/fusion -v
 bash tests/ios/run_capture_control_tests.sh
 ```
 

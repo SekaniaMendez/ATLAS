@@ -1,4 +1,4 @@
-# Inventario de versiones probadas para las funciones opcionales con Python 3.11.
+# Captura de nubes LAZ con cámara y guía YOLO.
 channels:
   - conda-forge
   - nodefaults
@@ -7,6 +7,7 @@ dependencies:
   - pip
   - pip:
       - numpy>=1.26,<3
+      - laspy[lazrs,laszip]==2.7.0
       - scipy>=1.11,<2
       - opencv-python>=4.8,<5
       - torch==2.9.1

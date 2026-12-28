@@ -64,6 +64,8 @@ Se utilizaron 265 g del MID-360, 206 g del iPhone 14 Pro y aproximadamente 45 + 
 
 Los once STL están en milímetros, apoyados en Z0 y orientados para imprimir. El sufijo indica cuántas copias hacen falta. El conjunto utiliza **14 piezas impresas**. El chasis ocupa 113,5 × 210 mm en cama y llega a 123,5 mm de altura en la orientación suministrada.
 
+Para dividir la pieza 01, usa el [chasis en tres piezas atornilladas](chasis_dividido/README.md). La mayor mide 120 × 132 × 123,5 mm. Esta variante conserva las demás piezas y añade cuatro tornillos M4×20, ocho arandelas y cuatro tuercas autoblocantes M4.
+
 | Archivo | Cantidad |
 | --- | ---: |
 | 01_Chasis | 1 |

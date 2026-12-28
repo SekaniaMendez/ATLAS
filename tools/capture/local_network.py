@@ -1,9 +1,6 @@
-"""Local addresses and Bonjour advertisement for Wi-Fi, tethering and Ethernet."""
+"""Local viewer addresses for Wi-Fi, tethering and Ethernet."""
 import ipaddress
-import os
-from pathlib import Path
 import re
-import secrets
 import shutil
 import subprocess
 
@@ -54,39 +51,3 @@ def wifi_addresses(addresses=None):
     except (OSError, subprocess.SubprocessError):
         return []
     return wifi_addresses_from_hardware_ports(ports, local_addresses() if addresses is None else addresses)
-
-
-def access_token(path):
-    """Persist pairing across server restarts; secrets stay in ignored local build/."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_symlink():
-        raise ValueError("El archivo de emparejamiento no puede ser un enlace simbólico.")
-    if path.exists():
-        token = path.read_text(encoding="ascii").strip()
-        if not re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", token):
-            raise ValueError("El archivo de emparejamiento no contiene un código válido.")
-        return token
-    token = secrets.token_urlsafe(32)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="ascii") as stream:
-        stream.write(token + "\n")
-    return token
-
-
-def advertise(port):
-    executable = shutil.which("dns-sd")
-    if not executable:
-        return None
-    return subprocess.Popen([executable, "-R", "ATLAS Etiquetas", "_atlas-labels._tcp", "local", str(port)],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def stop_advertisement(process):
-    if process is not None and process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=3)

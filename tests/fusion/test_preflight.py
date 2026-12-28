@@ -79,6 +79,16 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 10)
         self.assertEqual(run.call_args.kwargs["cwd"], self.root)
 
+    def test_preview_requires_ordered_geometry_even_if_old_probe_advertised_full_ply(self):
+        help_text = "--record --session-report --live-loop-closure --no-live-loop-closure --require-ui --rgb-full-ply"
+        probe = subprocess.CompletedProcess([], 0, help_text, "")
+        with patch.object(preflight.subprocess, "run", return_value=probe):
+            preflight.check_dependencies(self.root)
+            with self.assertRaisesRegex(preflight.PreflightError, "orden SLAM"):
+                preflight.check_dependencies(self.root, rgb=True)
+            probe.stdout += " atlas_rgb_order=slam_v1"
+            preflight.check_dependencies(self.root, rgb=True)
+
     def test_dependencies_reject_missing_nonexecutable_or_stale_probe(self):
         self.probe.chmod(0o644)
         with patch.object(preflight.subprocess, "run") as run:

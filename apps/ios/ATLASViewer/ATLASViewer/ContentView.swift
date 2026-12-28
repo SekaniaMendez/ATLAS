@@ -29,13 +29,6 @@ struct ContentView: View {
     @State private var referenceControlsRevealed = false
     @State private var topViewRequest = 0
     @State private var followScanner = true
-    @State private var selectedWorkspace = Workspace.map
-
-    private enum Workspace: Hashable {
-        case map
-        case photos
-        case labeling
-    }
 
     private enum MapDisplayMode: String, CaseIterable, Hashable {
         case cloud, structures, mixed
@@ -56,7 +49,7 @@ struct ContentView: View {
     }
 
     private var phoneReferenceID: UInt32? {
-        guard UIDevice.current.userInterfaceIdiom == .phone, selectedWorkspace == .map,
+        guard UIDevice.current.userInterfaceIdiom == .phone,
               showReferenceGuide, !showingMapCameraPreview, connection.isConnected,
               connection.slamStatus?.fatalError != true, connection.cameraSyncStatus?.archiveError != true,
               !capture.isFinishing, camera.controlledCaptureError == nil,
@@ -123,58 +116,34 @@ struct ContentView: View {
     }
 
     var body: some View {
-        TabView(selection: $selectedWorkspace) {
-            mapWorkspace
-                .tabItem { Label("Mapa", systemImage: "map") }
-                .tag(Workspace.map)
-
-            ZStack {
-                if selectedWorkspace == .photos {
-                    LivePhotoWorkspaceView(host: connection.connectedHost ?? connection.lastHost,
-                                           openSettings: { showSettings = true })
+        mapWorkspace
+            .tint(.cyan)
+            .preferredColorScheme(.dark)
+            .sheet(isPresented: $showOneX2, onDismiss: { oneX2.endSearch() }) { OneX2Panel(remote: oneX2) }
+            .sheet(isPresented: $showSettings) { settings }
+            .onAppear {
+                configureCameraFusion()
+                connection.startBrowsingIfNeeded()
+                captureControl.setForegroundActive(scenePhase == .active)
+            }
+            .onChange(of: calibration.selectedProfileID) { _, _ in configureCameraFusion() }
+            .onChange(of: phoneReferenceID) { _, _ in referenceControlsRevealed = false }
+            .onChange(of: keepCaptureScreenAwake, initial: true) { _, capturing in
+                UIApplication.shared.isIdleTimerDisabled = capturing
+            }
+            .onChange(of: captureControl.rgbMapSessionID, initial: true) { _, session in
+                if session != nil {
+                    showSettings = false
+                    showReferenceHelp = false
                 }
             }
-            .tabItem { Label("Malla", systemImage: "cube") }
-            .tag(Workspace.photos)
-
-            LabelingWorkspaceView()
-                .tabItem { Label("Etiquetar", systemImage: "tag") }
-                .tag(Workspace.labeling)
-        }
-        .tint(.cyan)
-        .preferredColorScheme(.dark)
-        .sheet(isPresented: $showOneX2, onDismiss: { oneX2.endSearch() }) { OneX2Panel(remote: oneX2) }
-        .sheet(isPresented: $showSettings) { settings }
-        .onAppear {
-            configureCameraFusion()
-            connection.startBrowsingIfNeeded()
-            if ProcessInfo.processInfo.arguments.contains("--atlas-label-tab") {
-                selectedWorkspace = .labeling
+            .onChange(of: scenePhase) { _, phase in
+                captureControl.setForegroundActive(phase == .active)
+                if phase == .background {
+                    captureControl.enteredBackground()
+                    oneX2.leaveForeground()
+                }
             }
-            captureControl.setForegroundActive(scenePhase == .active)
-        }
-        .onChange(of: calibration.selectedProfileID) { _, _ in configureCameraFusion() }
-        .onChange(of: phoneReferenceID) { _, _ in referenceControlsRevealed = false }
-        .onChange(of: keepCaptureScreenAwake, initial: true) { _, capturing in
-            UIApplication.shared.isIdleTimerDisabled = capturing
-        }
-        .onChange(of: camera.isControlledCapturePending) { _, pending in
-            if pending { selectedWorkspace = .map }
-        }
-        .onChange(of: captureControl.rgbMapSessionID, initial: true) { _, session in
-            if session != nil {
-                selectedWorkspace = .map
-                showSettings = false
-                showReferenceHelp = false
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            captureControl.setForegroundActive(phase == .active)
-            if phase == .background {
-                captureControl.enteredBackground()
-                oneX2.leaveForeground()
-            }
-        }
     }
 
     private var mapWorkspace: some View {
@@ -361,12 +330,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Circle().fill(color).frame(width: 7, height: 7)
-                        if status.isSaved {
-                            Text(status.stage == .revisit ? "Ref. \(status.referenceID) reobservada · \(status.observabilityRank)/3"
-                                                        : "Ref. \(status.referenceID) guardada · \(status.observabilityRank)/3")
-                        } else {
-                            Text(status.title)
-                        }
+                        Text(status.compactTitle)
                         if let guidance = status.guidance, guidance.kind != .floor {
                             Text("· \(guidance.secondaryViews)/3 vistas")
                         }
@@ -835,7 +799,7 @@ struct ContentView: View {
         } header: {
             Text("Cámara")
         } footer: {
-            Text("La cámara se activa solo al solicitarlo. Puedes ver el mapa y etiquetar capturas con la cámara apagada.")
+            Text("Puedes ver la nube LiDAR con la cámara apagada. La captura conjunta activa la cámara desde la Mac.")
         }
     }
 

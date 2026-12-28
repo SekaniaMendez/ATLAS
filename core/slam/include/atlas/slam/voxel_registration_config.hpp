@@ -5,6 +5,8 @@
 
 namespace atlas::slam {
 
+enum class RegistrationSearchBackend { VoxelHash, IncrementalKdTree };
+
 /// Scan-to-map point-to-plane registration limits. Distances are in metres;
 /// angles are in radians. These defaults target a 20 cm matching-map grid.
 struct VoxelRegistrationConfig {
@@ -35,6 +37,8 @@ struct VoxelRegistrationConfig {
   bool balance_reference_regions = true;
   double reference_region_size_m = 1.0;
   size_t maximum_region_correspondences = 20;
+  /// Index only. Both paths select the same voxel window and plane samples.
+  RegistrationSearchBackend search_backend = RegistrationSearchBackend::VoxelHash;
 };
 
 }  // namespace atlas::slam

@@ -1,11 +1,9 @@
-import os
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "capture"))
-from local_network import access_token, parse_interfaces, wifi_addresses_from_hardware_ports
+from local_network import parse_interfaces, wifi_addresses_from_hardware_ports
 
 
 class LocalNetworkTest(unittest.TestCase):
@@ -40,19 +38,6 @@ en10: flags=8863<BROADCAST,MULTICAST> mtu 1500
 """
         result = parse_interfaces(sample)
         self.assertEqual([r["address"] for r in result], ["172.20.10.4", "192.168.1.1", "169.254.22.1"])
-
-    def test_pairing_survives_restart_and_rejects_symlink(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "token"
-            first = access_token(path)
-            self.assertGreaterEqual(len(first), 32)
-            self.assertEqual(access_token(path), first)
-            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
-            other = Path(tmp) / "link"
-            other.symlink_to(path)
-            with self.assertRaises(ValueError):
-                access_token(other)
-
 
 if __name__ == "__main__":
     unittest.main()

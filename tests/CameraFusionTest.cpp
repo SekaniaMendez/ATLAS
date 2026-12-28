@@ -124,8 +124,18 @@ void engine_preserves_rgb() {
   }
   REQUIRE(colors > 0);
   std::ifstream file(temp.path/"map.ply");
-  const std::string ply((std::istreambuf_iterator<char>(file)),{});
-  REQUIRE(ply.find("property uchar red\n") != std::string::npos);
+  std::string line;
+  bool red_channel = false;
+  while (std::getline(file,line) && line != "end_header")
+    if (line == "property uchar red") red_channel = true;
+  REQUIRE(red_channel);
+  for (const auto& p : points) {
+    double x,y,z;
+    unsigned intensity,r,g,b,valid;
+    REQUIRE(file >> x >> y >> z >> intensity >> r >> g >> b >> valid);
+    REQUIRE(valid == p.has_color && intensity == p.reflectivity);
+    if (valid) REQUIRE(r == p.rgb[0] && g == p.rgb[1] && b == p.rgb[2]);
+  }
 }
 
 slam::CameraPreviewConfig preview_configuration() {
@@ -141,6 +151,75 @@ sensors::CameraRgbFrame preview_image(uint64_t timestamp = time_ns) {
   frame.calibration_verified = false;
   frame.lens_matches_calibration = true;
   return frame;
+}
+
+void semantic_filter_preserves_rgb_row_alignment() {
+  TempDirectory temp;
+  slam::VoxelSlamConfig config;
+  config.use_imu = false;
+  config.temporal_canvas.enabled = false;
+  config.input_voxel_size_m = config.canvas.voxel_size_m;
+  config.camera_preview = preview_configuration();
+  config.camera_preview.semantic_directory = temp.path;
+  config.camera_preview.persist_colors_for_export = true;
+  slam::VoxelSlamEngine engine(config);
+  const auto scan = demo::SyntheticRoom().frame(0);
+  auto frame = preview_image(scan.timestamp.nanoseconds + scan.duration_ns);
+  std::fill(frame.rgb.begin(), frame.rgb.end(), 0);
+  REQUIRE(engine.submit_camera_image(frame));
+  engine.on_lidar_frame(scan);
+  engine.wait_until_idle();
+
+  // Reply to the single ASG1 request as if YOLO had flagged one person return.
+  const auto request = temp.path / "request.bin";
+  for (int i=0; i<200 && !std::filesystem::exists(request); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  std::ifstream input(request, std::ios::binary);
+  uint32_t samples = 0;
+  input.seekg(36); // magic, ticket, camera time, segment, width and height
+  input.read(reinterpret_cast<char*>(&samples),sizeof(samples));
+  REQUIRE(input && samples > 1 && samples <= scan.points.size());
+  std::ofstream reply(temp.path / "response.tmp", std::ios::binary);
+  const uint64_t ticket = 1;
+  reply.write(reinterpret_cast<const char*>(&ticket),sizeof(ticket));
+  reply.put(1);
+  for (uint32_t i=1; i<samples; ++i) reply.put(0);
+  reply.close();
+  std::filesystem::rename(temp.path / "response.tmp",temp.path / "response.bin");
+  engine.finish();
+  engine.export_ply(temp.path / "measurements.ply");
+  engine.export_full_rgb_ply(temp.path / "full.ply");
+  engine.export_preview_ply(temp.path / "observed.ply");
+
+  std::ifstream raw(temp.path / "measurements.ply"), full(temp.path / "full.ply"),
+      observed(temp.path / "observed.ply");
+  std::string line;
+  for (auto* file : {&raw,&full,&observed}) {
+    while (std::getline(*file,line) && line != "end_header") {}
+    REQUIRE(*file);
+  }
+  size_t rows = 0, colored = 0;
+  double x,y,z;
+  unsigned intensity,r,g,b,valid;
+  while (raw >> x >> y >> z >> intensity >> r >> g >> b >> valid) {
+    REQUIRE(valid == 0);
+    REQUIRE(std::getline(full,line));
+    std::istringstream row(line);
+    double fx,fy,fz;
+    unsigned fi;
+    REQUIRE(row >> fx >> fy >> fz >> fi >> r >> g >> b >> valid);
+    REQUIRE(fx == x && fy == y && fz == z && fi == intensity);
+    ++rows;
+    if (valid) {
+      REQUIRE(r == 0 && g == 0 && b == 0);
+      std::string subset;
+      REQUIRE(std::getline(observed,subset) && subset == line);
+      ++colored;
+    }
+  }
+  REQUIRE(rows + 1 == engine.stats().map_voxels);
+  REQUIRE(colored + 1 == samples && colored < rows);
+  REQUIRE(!std::getline(full,line) && !std::getline(observed,line));
 }
 void preview_projection_guards_and_expiry() {
   using Clock = std::chrono::steady_clock;
@@ -505,6 +584,7 @@ void isolated_large_packets_do_not_defer_optional_rgb() {
 int main() {
   try {
     projection_guards(); color_delays_candidates_only(); engine_preserves_rgb();
+    semantic_filter_preserves_rgb_row_alignment();
     preview_projection_guards_and_expiry(); preview_cache_tracks_stable_geometry_only();
     observed_colors_use_the_entire_budget_after_coverage();
     continuous_rgb_uses_exposures_inside_a_scan();

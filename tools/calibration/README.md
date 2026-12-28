@@ -10,10 +10,9 @@ girar el MID-360, mover el teléfono, cambiar de lente o modificar el soporte.
 La calibración requiere NumPy, SciPy y OpenCV en el Python activo. Las versiones de referencia figuran en `environment.yml`. Desde la raíz del proyecto:
 
 ```sh
-conda activate base
-python tools/calibration/solve_extrinsics.py \
+build/atlas-capture/bin/python tools/calibration/solve_extrinsics.py \
   output/calibracion/observaciones.json --output output/calibracion/propuesta.json
-python -m unittest discover -s tests/calibration -p 'test_extrinsics.py' -v
+build/atlas-capture/bin/python -m unittest discover -s tests/calibration -p 'test_extrinsics.py' -v
 ```
 
 El archivo de salida debe ser nuevo y su directorio debe existir. No se
@@ -44,8 +43,7 @@ numéricos y aún necesita revisión; `1` entrada inválida/error de ajuste o E/
    Revisar manualmente que los emparejamientos describan el mismo punto físico.
 
 El solver consume los pares; no detecta automáticamente tableros, no infiere
-correspondencias ni certifica que el usuario estuvo inmóvil. El selector de
-etiquetas de objetos no es por sí solo un recolector de pares 3D–2D.
+correspondencias ni certifica que el usuario estuvo inmóvil.
 
 ## Preparar y usar el selector de correspondencias
 

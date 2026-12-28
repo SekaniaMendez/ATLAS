@@ -5,6 +5,7 @@ struct ATLASViewerApp: App {
     @StateObject private var pointCloud: PointCloudModel
     @StateObject private var geometry: LiveGeometryModel
     @StateObject private var connection: AtlasConnection
+    @StateObject private var watchGuide = WatchGuidePublisher()
     @StateObject private var calibration: CalibrationStore
     @StateObject private var camera: CameraSessionController
     @StateObject private var capture: CameraCaptureRecorder
@@ -34,27 +35,32 @@ struct ATLASViewerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if let savedMapName {
-                SavedMapView(file: savedMapName, camera: camera, calibration: calibration) {
-                    self.savedMapName = nil
-                }
-                .id(savedMapName)
-            } else {
-                ContentView(
-                    pointCloud: pointCloud,
-                    geometry: geometry,
-                    connection: connection,
-                    calibration: calibration,
-                    camera: camera,
-                    capture: capture,
-                    captureControl: captureControl,
-                    openSavedMap: { file in
-                        captureControl.setForegroundActive(false)
-                        connection.disconnect()
-                        if camera.isRunning { camera.pause() }
-                        savedMapName = file
-                    })
+            viewer.onAppear { watchGuide.start(connection: connection) }
+        }
+    }
+
+    @ViewBuilder
+    private var viewer: some View {
+        if let savedMapName {
+            SavedMapView(file: savedMapName, camera: camera, calibration: calibration) {
+                self.savedMapName = nil
             }
+            .id(savedMapName)
+        } else {
+            ContentView(
+                pointCloud: pointCloud,
+                geometry: geometry,
+                connection: connection,
+                calibration: calibration,
+                camera: camera,
+                capture: capture,
+                captureControl: captureControl,
+                openSavedMap: { file in
+                    captureControl.setForegroundActive(false)
+                    connection.disconnect()
+                    if camera.isRunning { camera.pause() }
+                    savedMapName = file
+                })
         }
     }
 }

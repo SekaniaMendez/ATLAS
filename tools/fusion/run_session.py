@@ -22,14 +22,14 @@ import time
 import uuid
 from urllib.error import HTTPError, URLError
 
-from semantic_capture import semantic_capture
+from semantic_capture import WEIGHTS as GUIDE_WEIGHTS, guide_unavailable_reason, semantic_capture
 from device_control import DeviceControl, DeviceError
 from closed_lid import check_amphetamine, closed_lid
 from preflight import check_dependencies, check_local_network, check_probe_options, validate_camera_alignment
 from capture_diagnostics import read_gnss_failure, read_lidar_failure, read_slam_failure
 from local_network import wifi_addresses
-from session_manifest import save_configs, verify_slam_capture, write_manifest
-from live_photo_server import OUTLET_MODEL, YOLO_PYTHON, PORT as PHOTO_VIEWER_PORT, capture_viewer
+from laz_export import check_laz_dependencies
+from session_manifest import cloud_path, finalize_cloud, prepare_cloud_path, save_configs, write_manifest
 from rgb_preview import validate_preview, preview_arguments
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -139,23 +139,18 @@ def probe_command(paths, session, alignment=None, preview=None, automatic_recove
         result += ["--rgb-preview-ply", str(session / "lidar/modelo_rgb_provisional.ply"),
                    "--rgb-archive", str(session / "lidar/rgb_archive.sqlite"),
                    "--rgb-preview-display-voxels", str(preview.get("maximum_display_voxels", 2_000_000))]
-        if not preview.get("observed_rgb_only"):
-            result += ["--rgb-full-ply", str(session / "lidar/modelo_completo_rgb.ply")]
+        # The phone may show only observed RGB. Hephaestus needs all stable returns.
+        result += ["--rgb-full-ply", str(session / "lidar/modelo_completo_rgb.ply")]
     return result
 
 
 def session_probe_command(paths, session, args, alignment, preview):
-    command = probe_command(paths, session, alignment, preview,
+    return probe_command(paths, session, alignment, preview,
                          automatic_recovery=not args.no_auto_recovery,
                          lidar_view=args.lidar_view, lidar_min_range=args.lidar_min_range,
                          structural_references=not args.no_structural_references,
                          motion_compensation=not args.no_motion_compensation,
                          lidar_view_scope=args.lidar_view_scope, live_loop_closure=args.live_loop_closure)
-    if args.photo_sectors:
-        command += ["--photo-sectors", str(session / "sectores-foto")]
-        if getattr(args, "classify_live", False):
-            command.append("--photo-returns")
-    return command
 
 
 PHONE_MAP_LIMIT = 8_000_000  # SavedRgbMap's per-file vertex limit.
@@ -220,9 +215,7 @@ def summarize_rgb_export(session, preview, phone_map=None):
                     affects_slam_geometry=False, georeferenced=False,
                     maximum_colored_voxels=None, calibration=preview,
                     archive_file=str(session / "lidar/rgb_archive.sqlite"))
-    export_full = not preview.get("observed_rgb_only")
-    if export_full:
-        metadata["full_geometry_file"] = str(full)
+    metadata["full_geometry_file"] = str(full)
     try:
         if phone_map is None:
             subset = inspect_rgb_ply(path, True)
@@ -237,27 +230,13 @@ def summarize_rgb_export(session, preview, phone_map=None):
                     metadata["phone_points"] = min(subset["points"], PHONE_MAP_LIMIT)
             finally:
                 staging_path.unlink(missing_ok=True)
-        if export_full:
-            complete = inspect_rgb_ply(full, False)
-            if complete["colored_points"] != subset["colored_points"]:
-                raise ValueError("las dos exportaciones RGB no concuerdan")
-            metadata["full_geometry"] = complete
+        # finalize_cloud checks the full file against SLAM and this count in one pass.
         metadata.update(subset, state="saved" if subset["points"] else "no_colored_points")
     except (OSError, ValueError, OverflowError) as error:
-        missing = not path.exists() or (export_full and not full.exists())
+        missing = not path.exists()
         metadata.update(state="missing" if missing else "invalid", error=str(error))
     write_json(path.with_suffix(".json"), metadata)
     return metadata
-
-
-def photo_sector_progress(session):
-    try:
-        data = json.loads((session / "sectores-foto/status.json").read_text())
-        if all(type(data.get(key)) is int and data[key] > 0 for key in ("sector", "views")):
-            return data
-    except (OSError, ValueError):
-        pass
-    return None
 
 
 def read_lidar_progress(log):
@@ -427,26 +406,6 @@ def announce_wireless_viewer(network):
     announce("Permite Red local en ATLAS. El mapa y las mediciones se guardan en la Mac; la cámara no se inicia desde este modo.")
 
 
-def photo_viewer(session, status, network, viewer_host, weights=None):
-    wireless = [item["address"] for item in viewer_wifi_addresses(network)]
-    # Bind the Wi-Fi interface where possible. The sensor normally has its own Ethernet network.
-    bind = wireless[0] if len(wireless) == 1 and viewer_host in (None, wireless[0]) else "0.0.0.0"
-    advertised = list(dict.fromkeys(([viewer_host] if viewer_host else []) + wireless))
-
-    def started(info):
-        status["photo_sectors"]["mobile_viewer"] = info
-        if not info["available"]:
-            message = f"Visor fotográfico sin conexión en el puerto {PHOTO_VIEWER_PORT}: {info['error']}"
-            status["warnings"].append(message)
-            announce(message)
-        elif info["urls"]:
-            announce("Malla fotográfica en iPhone/iPad · abre en Safari " + " o ".join(info["urls"]))
-        else:
-            announce(f"Malla en Safari · usa la IP de la Mac en la red del iPhone o iPad y el puerto {PHOTO_VIEWER_PORT}.")
-
-    return capture_viewer(session / "sectores-foto", status["session_id"], bind, advertised, started, weights=weights)
-
-
 def gnss_command(paths, session, args):
     return [sys.executable, str(paths["gnss_script"]), "--host", args.gnss_host,
             "--port", str(args.gnss_port), "--timeout", str(args.gnss_timeout),
@@ -572,6 +531,7 @@ def run_session(args, paths, network, alignment, device, preview=None):
         parent = ROOT / "output/fusion"
         parent.mkdir(parents=True, exist_ok=True)
         session = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-"), dir=parent))
+    destination = prepare_cloud_path(session, session_id)
     (session / "lidar").mkdir()
     (session / "logs").mkdir()
     status = dict(schema_version=1, session_id=session_id, state="starting",
@@ -589,16 +549,21 @@ def run_session(args, paths, network, alignment, device, preview=None):
         status["rgb_preview"] = preview
         status["rgb_preview_state"] = "requested_display_only_unverified"
         status["rgb_export"] = {"state": "requested", "file": str(session / "lidar/modelo_rgb_provisional.ply")}
+    if args.rgb_multivista:
+        status["rgb_multiview"] = {"state": "requested"}
+        if args.rgb_temporal:
+            status["rgb_multiview"]["mode"] = "temporal"
     status_path = session / "session.json"
     save_configs(session, livox=paths["config"], rgb_profile=args.rgb_preview_config,
                  camera_alignment=args.camera_alignment, georeference=args.georeference_config)
     write_json(status_path, status)
     write_manifest(session, status, fusion=True)
     announce(f"\nATLAS · Sesión conjunta: {session}")
+    announce(f"Destino LAZ: {destination}")
+    if args.rgb_multivista:
+        mode = "RGB multivista con filtro temporal" if args.rgb_temporal else "RGB multivista"
+        announce(f"{mode} activado. Al cerrar se calculará un segundo LAZ en la Mac.")
     announce("Mantén el conjunto quieto hasta ver Seguimiento activo en el iPhone.")
-    if args.photo_sectors:
-        announce("Sectores fotográficos en vivo en sectores-foto/. Camina alrededor del objeto y mantenlo visible desde ambos lados.")
-        status["photo_sectors"] = {"directory": str(session / "sectores-foto"), "sector": 0, "views": 0}
     stream_only = args.stream_only
     announce("Ctrl+C cierra la captura. Espera a que terminen las transferencias.")
     if args.without_gnss:
@@ -606,7 +571,7 @@ def run_session(args, paths, network, alignment, device, preview=None):
     else:
         announce("GNSS: observaciones de control. El ajuste exige montaje y relojes calibrados.")
     if preview:
-        announce("RGB provisional: color para el visor y una copia PLY; la geometría mantiene su tratamiento habitual.")
+        announce("RGB provisional: se guardará en el LAZ con su procedencia y sin alterar las posiciones LiDAR.")
         announce("Se guardará una copia RGB aparte: lidar/modelo_rgb_provisional.ply.")
         if preview.get("continuous_time_sync"):
             announce("Sincronización continua: después de inicializar SLAM, realiza giros suaves y variados con pausas durante 20–30 s.")
@@ -618,9 +583,9 @@ def run_session(args, paths, network, alignment, device, preview=None):
         announce("RGB: se graba y transmite; aplicación al mapa pendiente de calibración y sincronización.")
     camera_requested = False
     lidar_started = None
-    weights = args.modelo_tomas if args.classify_live else None
-    mobile_viewer = photo_viewer(session, status, network, args.viewer_host, weights) if args.photo_sectors else nullcontext()
-    with Children() as children, mobile_viewer, semantic_capture(session, enabled=bool(preview and device)) as semantic_dir:
+    with Children() as children, semantic_capture(
+            session, enabled=bool(preview and device), weights=args.modelo_guia,
+            outlet_weights=args.modelo_tomas) as semantic_dir:
         def start_camera():
             nonlocal camera_requested
             device.launch()
@@ -705,19 +670,14 @@ def run_session(args, paths, network, alignment, device, preview=None):
                             announce("Revisita estructural · " + reason)
                         last_revisit_reason = reason
                     parts = [f"Captura {int(now-start)} s", lidar_progress_message(progress, bool(preview))]
-                    if args.photo_sectors:
-                        latest = photo_sector_progress(session)
-                        if latest:
-                            status["photo_sectors"].update(latest)
-                            parts.append(f"sector fotográfico {latest['sector']} · {latest['views']} vistas")
-                        else:
-                            parts.append("esperando superficies con foto y LiDAR sincronizados")
                     # Reserve space for final exports and the JPEG copy. This is
                     # a minimum, not a prediction of storage for a given area.
                     free = shutil.disk_usage(session).free
-                    archive = session / "lidar/rgb_archive.sqlite"
                     archive_bytes = sum(p.stat().st_size for p in session.glob("lidar/rgb_archive.sqlite*") if p.is_file())
-                    reserve = 2 * 1024**3 + archive_bytes * 4 + (0 if stream_only else last_camera_frames * 1_500_000)
+                    # Extra full RGB PLY and LAZ staging, even for points outside the camera.
+                    points = progress["map_voxels"] if progress else 0
+                    reserve = (2 * 1024**3 + archive_bytes * 4 + points * (120 if preview else 48)
+                               + (0 if stream_only else last_camera_frames * 1_500_000))
                     status["storage"] = dict(mac_free_bytes=free, reserved_bytes=reserve,
                                              rgb_archive_bytes=archive_bytes)
                     if free < reserve:
@@ -772,12 +732,6 @@ def run_session(args, paths, network, alignment, device, preview=None):
                     status["camera"]["state"] = "stop_unconfirmed" if stream_only else "needs_recovery"
             exits = children.stop()
             status["exit_codes"] = exits
-            if args.photo_sectors:
-                latest = photo_sector_progress(session)
-                if latest:
-                    status["photo_sectors"].update(latest)
-                else:
-                    status["warnings"].append("La captura terminó sin sectores fotográficos publicados.")
             final_progress = read_lidar_progress(session / "logs/lidar.log")
             if final_progress:
                 status["lidar_progress"] = final_progress
@@ -861,11 +815,20 @@ def run_session(args, paths, network, alignment, device, preview=None):
                     status["errors"].append(f"La copia al iPhone falló. Mapa disponible en {export['phone_file']}: {error}")
             if not args.without_gnss:
                 status["gnss_summary"] = safe_json(session / "gnss/session.json")
-            if not status["errors"] and "capturing_started_utc" in status:
+            # A failed phone transfer or GNSS issue must not discard a good LiDAR cloud.
+            # Never read a still-running or failed probe's outputs.
+            if ("capturing_started_utc" in status and exits.get("lidar") == 0
+                    and (not preview or export.get("state") in ("saved", "no_colored_points"))):
                 try:
-                    verify_slam_capture(session / "lidar")
-                except (OSError, ValueError) as error:
-                    status["errors"].append("Datos SLAM incompletos: " + str(error))
+                    announce("Validando mediciones y comprimiendo la nube LAZ…")
+                    status["laz_export"] = finalize_cloud(
+                        session, destination, fusion=True, preview_points=export["colored_points"] if preview else None)
+                except (OSError, ValueError, RuntimeError) as error:
+                    status["errors"].append("No se pudo publicar la nube LAZ: " + str(error))
+            if args.rgb_multivista and "capturing_started_utc" in status:
+                from multiview_export import finish_multiview
+                save_shutdown_status(status_path, status)
+                finish_multiview(session, status, destination, announce, temporal=args.rgb_temporal)
             status["finished_utc"] = datetime.now(timezone.utc).isoformat()
             status["state"] = ("partial" if status["errors"] else "recorded"
                                if "capturing_started_utc" in status else "cancelled")
@@ -894,7 +857,7 @@ def arguments(argv=None):
                         help="Capturar sin gestionar Amphetamine.")
     parser.set_defaults(tapa_cerrada=False)
     parser.add_argument("--seconds", type=float, default=0, help="Duración tras arrancar los sensores; 0 hasta Ctrl+C.")
-    parser.add_argument("--output", type=Path, help="Carpeta NUEVA para todos los datos.")
+    parser.add_argument("--output", type=Path, help="Carpeta NUEVA para la sesión. El LAZ se publica en ~/Dev/PC_DATA.")
     parser.add_argument("--gnss-host", default="192.168.10.12")
     parser.add_argument("--gnss-port", type=int, default=80)
     parser.add_argument("--gnss-timeout", type=float, default=4)
@@ -903,18 +866,22 @@ def arguments(argv=None):
     parser.add_argument("--viewer-host", help="Dirección de la Mac para el visor. Sin ella se usa Bonjour.")
     parser.add_argument("--lidar-height-m", type=float, help="Altura medida del origen LiDAR sobre el suelo, en metros.")
     parser.add_argument("--camera-alignment", type=Path, help="Alineación temporal RGB verificada y vigente; nunca una propuesta sin validar.")
-    parser.add_argument("--sectores-foto", dest="photo_sectors", action="store_true",
-                        help="Crear sectores en vivo, verlos en Safari y guardar los JPEG.")
-    parser.add_argument("--clasificar-en-vivo", dest="classify_live", action="store_true",
-                        help="Mostrar tomas, tableros y cobertura LiDAR en el visor. Activa --sectores-foto.")
-    parser.add_argument("--modelo-tomas", type=Path, default=OUTLET_MODEL, help="Checkpoint de tomas segmentadas.")
+    parser.add_argument("--modelo-guia", type=Path, default=GUIDE_WEIGHTS,
+                        help="Pesos YOLOE con vocabulario abierto para la guía de objetos.")
+    parser.add_argument("--modelo-tomas", type=Path,
+                        help="Modelo de segmentación adicional para tomas eléctricas. Aumenta el tiempo de inferencia.")
     originals = parser.add_mutually_exclusive_group()
     originals.add_argument("--save-camera-originals", action="store_true",
                            help="Guardar originales JPEG y poses en la Mac al terminar (predeterminado con cámara).")
     originals.add_argument("--stream-only", action="store_true",
                            help="Transmitir RGB en vivo y omitir la copia de originales del iPhone.")
     parser.add_argument("--rgb-preview", action="store_true", help="Mostrar RGB provisional y guardar una copia coloreada aparte, sin afectar el filtro.")
-    parser.add_argument("--iphone-rgb", action="store_true", help="Usar el perfil del montaje iPhone 14 Pro + MID-360, mostrar y exportar sólo RGB observado (predeterminado en startFusion.sh).")
+    parser.add_argument("--rgb-temporal", action="store_true",
+                        help="Activar la fusión multivista con filtro temporal. Genera un LAZ adicional "
+                             "con sufijo -multivista-temporal al cerrar la sesión.")
+    parser.add_argument("--rgb-multivista", action="store_true",
+                        help="Crear un segundo LAZ a partir de varias fotos por punto al cerrar la sesión.")
+    parser.add_argument("--iphone-rgb", action="store_true", help="Usar el perfil del montaje iPhone 14 Pro + MID-360, mostrar RGB observado y guardar la nube LAZ completa (predeterminado en startFusion.sh).")
     parser.add_argument("--without-rgb-preview", action="store_true", help="Grabar cámara y LiDAR para calibración sin aplicar el perfil de color.")
     parser.add_argument("--rgb-preview-config", type=Path, help="Perfil provisional existente; su transformación se conserva y el reloj se mide de nuevo durante esta sesión.")
     parser.add_argument("--rgb-fixed-sync", action="store_true", help="Modo antiguo: reutilizar medición con caducidad de 15 min. Por defecto se sincroniza continuamente.")
@@ -941,28 +908,27 @@ def arguments(argv=None):
     parser.add_argument("--without-camera", "--wireless-viewer", dest="without_camera", action="store_true",
                         help="Visor por Wi-Fi/hotspot, sin USB ni control de cámara. Abre ATLAS → Mapa en el teléfono.")
     args = parser.parse_args(argv)
+    if args.modelo_guia != GUIDE_WEIGHTS and not args.modelo_guia.is_file():
+        parser.error(f"--modelo-guia requiere un checkpoint existente: {args.modelo_guia}")
     if args.without_rgb_preview and (args.rgb_preview or args.rgb_preview_config or args.rgb_fixed_sync):
         parser.error("--without-rgb-preview es incompatible con las opciones de RGB provisional.")
     if args.iphone_rgb and not (args.without_camera or args.camera_alignment or args.without_rgb_preview):
         args.rgb_preview = True
         args.rgb_preview_config = args.rgb_preview_config or IPHONE_RGB_CONFIG
-    if args.classify_live:
-        args.photo_sectors = True
-        needed = [YOLO_PYTHON, args.modelo_tomas, ROOT/"build/yolo-assets/yoloe-11s-seg.pt",
-                  ROOT/"build/yolo-assets/mobileclip_blt.ts"]
-        for path in needed:
-            if not path.is_file():
-                parser.error(f"--clasificar-en-vivo requiere {path}")
-    if args.photo_sectors:
-        if args.without_camera or not args.rgb_preview or args.camera_alignment:
-            parser.error("--sectores-foto requiere la cámara con RGB provisional del montaje.")
-        if args.stream_only:
-            parser.error("--sectores-foto requiere guardar originales de cámara.")
+    if args.modelo_tomas is not None:
+        if not args.modelo_tomas.is_file():
+            parser.error(f"--modelo-tomas requiere un checkpoint existente: {args.modelo_tomas}")
+        if args.without_camera or not args.rgb_preview:
+            parser.error("--modelo-tomas requiere la cámara y RGB provisional.")
     if args.save_camera_originals and args.without_camera:
         parser.error("--save-camera-originals requiere cámara.")
     if args.stream_only and not args.rgb_preview:
         parser.error("--stream-only requiere RGB provisional.")
     args.save_camera_originals = not (args.without_camera or args.stream_only)
+    args.rgb_multivista = args.rgb_multivista or args.rgb_temporal
+    if args.rgb_multivista and not (args.rgb_preview and args.save_camera_originals):
+        option = "--rgb-temporal" if args.rgb_temporal else "--rgb-multivista"
+        parser.error(f"{option} requiere perfil RGB, cámara y copia de los JPEG originales.")
     args.auto_gnss = (args.iphone_rgb and args.rgb_preview and not args.without_gnss and not args.with_gnss
                       and not args.georeference_config and args.gnss_host == "192.168.10.12" and args.gnss_port == 80)
     if not math.isfinite(args.lidar_min_range) or not .1 <= args.lidar_min_range <= 5:
@@ -991,9 +957,7 @@ def arguments(argv=None):
 def main(argv=None):
     args = arguments(argv)
     try:
-        paths = check_dependencies(ROOT)
-        if args.photo_sectors:
-            check_probe_options(paths["probe"], ROOT, require_photo_sectors=True, require_photo_returns=args.classify_live)
+        paths = check_dependencies(ROOT, rgb=args.rgb_preview)
         # Constructor validates network parameters without contacting the Z1.
         client = Z1Client(args.gnss_host, args.gnss_port, args.gnss_timeout)
         alignment = validate_camera_alignment(args.camera_alignment, time.time())
@@ -1007,9 +971,17 @@ def main(argv=None):
         if args.georeference_config:
             if not safe_json(args.georeference_config):
                 raise RuntimeError("No se pudo leer el perfil JSON de georreferenciación.")
+        if args.dry_run or args.check:
+            guide_issue = guide_unavailable_reason(bool(preview), args.modelo_guia)
         if args.dry_run:
             destination = args.output or Path("output/fusion/NUEVA_SESION")
             announce(json.dumps({"lidar": session_probe_command(paths, destination, args, alignment, preview),
+                                 "point_cloud": str(cloud_path(destination, "ID")),
+                                 **({"rgb_multiview": "second LAZ after camera copy"} if args.rgb_multivista else {}),
+                                 **({"rgb_temporal": True} if args.rgb_temporal else {}),
+                                 "capture_python": sys.executable,
+                                 "yolo": {"weights": str(args.modelo_guia), "unavailable_reason": guide_issue,
+                                          "outlet_weights": str(args.modelo_tomas) if args.modelo_tomas else None},
                                  "lidar_transport": "wifi_bridge" if args.lidar_wifi_bridge else "ethernet",
                                  "gnss": None if args.without_gnss else gnss_command(paths, destination, args),
                                  "gnss_policy": "if_available" if args.auto_gnss else "off" if args.without_gnss else "required",
@@ -1021,6 +993,10 @@ def main(argv=None):
                                  "georeference": str(args.georeference_config) if args.georeference_config else "pending calibration",
                                  "gnss_applied_to_slam": False}, indent=2))
             return 0
+        check_laz_dependencies()
+        if args.check:
+            announce(f"LAZ disponible · {sys.executable}")
+            announce("Guía YOLO inactiva. " + guide_issue if guide_issue else f"Guía YOLO disponible · {args.modelo_guia}")
         network = check_local_network(paths["config"], wifi_bridge=args.lidar_wifi_bridge)
         lidar_link = network["wifi_bridge" if args.lidar_wifi_bridge else "ethernet"]
         transport = "Puente Wi-Fi" if args.lidar_wifi_bridge else "Ethernet"

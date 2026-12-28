@@ -14,6 +14,8 @@ namespace atlas::storage { class VoxelMapArchive; }
 
 namespace atlas::slam {
 
+class IncrementalKdTree;
+
 /// Position in the fixed project-local metric frame. GNSS/project transforms
 /// and sensor poses are supplied by the caller, outside this container.
 struct MapPoint {
@@ -139,7 +141,8 @@ struct VoxelMapMemoryStats {
   size_t allocated_voxel_slots = 0;
   size_t block_storage_bytes = 0;
   size_t sample_capacity_bytes = 0;
-  /// sizeof(map) + block payloads + sample capacities + hash bucket estimate
+  size_t kd_index_bytes = 0;
+  /// sizeof(map) + block payloads + sample capacities + kd index + hash bucket estimate
   /// + pending-change capacity. Excludes allocator and hash-node overhead;
   /// this is NOT resident process memory or a hard memory budget.
   size_t estimated_bytes = 0;
@@ -191,6 +194,10 @@ class SparseVoxelMap {
   /// This is a voxel neighborhood, not an exact metric nearest-neighbor query.
   [[nodiscard]] std::vector<VoxelNeighbor> neighbors(const VoxelKey& center,
                                                     uint32_t radius = 1) const;
+  /// Experimental, identical window and order. Lazily builds a per-map index
+  /// of occupied cells. Subsequent inserts and removals keep it up to date.
+  [[nodiscard]] std::vector<VoxelNeighbor> kd_neighbors(const VoxelKey& center,
+                                                       uint32_t radius = 1) const;
 
   [[nodiscard]] size_t block_count() const noexcept { return blocks_.size(); }
   /// Block key/metadata and currently allocated voxel rows, excluding samples,
@@ -213,6 +220,18 @@ class SparseVoxelMap {
 
  private:
   friend class atlas::storage::VoxelMapArchive;
+  // Indexed pointers follow moved blocks, but must never alias a map copy.
+  struct KdCache {
+    KdCache();
+    ~KdCache();
+    KdCache(const KdCache&);
+    KdCache& operator=(const KdCache&);
+    KdCache(KdCache&&) noexcept;
+    KdCache& operator=(KdCache&&) noexcept;
+    std::unique_ptr<IncrementalKdTree> index;
+  };
+  mutable KdCache kd_;
+  void update_index(const VoxelKey& key, const Voxel* voxel);
   void require_revision_capacity() const;
   void replace_samples(const VoxelKey& key, std::vector<MapPoint> samples);
   SparseVoxelMapConfig config_;

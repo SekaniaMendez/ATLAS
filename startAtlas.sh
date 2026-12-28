@@ -7,8 +7,9 @@ usage() {
 Uso: ./startAtlas.sh [--keep-source] [--lidar-wifi-bridge] [--no-live-loop-closure] [--check | --help]
 
 Sin opciones: comprueba la red local e inicia el SLAM del MID-360.
-Al pulsar Ctrl+C guarda RAW LiDAR/IMU, nube PLY, trayectoria y atlas-session.json
-en output/fecha-hora-XXXXXX/. Espera a que el sensor termine de escribir.
+Al pulsar Ctrl+C publica la nube en ~/Dev/PC_DATA/<sesión>-<id>.laz y conserva el RAW
+LiDAR/IMU, PLY, trayectoria y atlas-session.json en output/fecha-hora-XXXXXX/.
+Espera a que el sensor termine de escribir.
 Por defecto, el SLAM corrige la pose al verificar una revisita a una referencia estructural guardada.
 Mantén el equipo quieto hasta ver state=tracking.
 
@@ -55,13 +56,15 @@ source "$ATLAS_ROOT/scripts/capturePython.sh"
 from pathlib import Path
 import sys
 sys.path.insert(0, "tools/fusion")
-from preflight import check_local_network, check_probe_options, PreflightError
+from preflight import check_local_network, check_probe_options
+from laz_export import check_laz_dependencies
 
 wifi_bridge = sys.argv[3] == "true"
 try:
+    check_laz_dependencies()
     check_probe_options(Path(sys.argv[2]), Path.cwd())
     network = check_local_network(Path(sys.argv[1]), wifi_bridge=wifi_bridge)
-except PreflightError as error:
+except RuntimeError as error:
     print(f"ATLAS: {error}", file=sys.stderr)
     sys.exit(1)
 host_ip = network["host_ip"]

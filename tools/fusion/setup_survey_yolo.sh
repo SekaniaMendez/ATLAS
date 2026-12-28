@@ -1,11 +1,11 @@
 #!/bin/sh
 # Verify the active Python detector and stage checked model weights for field use.
 set -eu
-root=$(cd "$(dirname "$0")/../.." && pwd)
-assets="$root/build/yolo-assets"
-mkdir -p "$assets" "$root/build/yolo-config"
+ATLAS_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+assets="$ATLAS_ROOT/build/yolo-assets"
+mkdir -p "$assets" "$ATLAS_ROOT/build/yolo-config"
 
-. "$root/scripts/capturePython.sh"
+. "$ATLAS_ROOT/scripts/capturePython.sh"
 "$ATLAS_CAPTURE_PYTHON" -c 'import clip, cv2, torch, ultralytics; assert ultralytics.__version__ == "8.3.240", ultralytics.__version__'
 
 tmp=$(mktemp -d "$assets/.descarga.XXXXXXXX")

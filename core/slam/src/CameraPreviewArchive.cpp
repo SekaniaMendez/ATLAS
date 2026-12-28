@@ -229,22 +229,15 @@ class CameraRgbArchive::Impl {
                 const std::function<void(const MapPoint&)>& visitor,
                 const DirectionalMapView* coverage) const {
     require_healthy();
-    std::vector<BlockKey> keys;
-    keys.reserve(canvas.block_count());
-    for (const auto& [key, block] : canvas.blocks())
-      if (include_uncolored || block_revisions_.contains(key)) keys.push_back(key);
-    std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) {
-      if (a.x != b.x) return a.x < b.x;
-      if (a.y != b.y) return a.y < b.y;
-      return a.z < b.z;
-    });
-    for (const auto& key : keys) {
+    // The full RGB stream is paired row-for-row with the measurement PLY at
+    // LAZ export. Both visit the same frozen canvas in block/local-cell order.
+    for (const auto& [key, block] : canvas.blocks()) {
+      if (!include_uncolored && !block_revisions_.contains(key)) continue;
       std::array<std::optional<MapPoint>, kVoxelsPerBlock> colors{};
       for (const auto& record : block_colors(key)) colors[SparseVoxelMap::address_for(record.key).local_index] = record.point;
-      const auto* block = canvas.find_block(key);
-      for (size_t i = 0; i < block->voxels.size(); ++i) {
-        if (block->voxels[i].samples.empty()) continue;
-        auto point = block->voxels[i].samples.back();
+      for (size_t i = 0; i < block.voxels.size(); ++i) {
+        if (block.voxels[i].samples.empty()) continue;
+        auto point = block.voxels[i].samples.back();
         point.has_color = false; point.rgb = {140, 140, 140}; point.color_timestamp_ns = 0;
         if (colors[i] && same_point(*colors[i], point)) { point.rgb = colors[i]->rgb; point.has_color = true; }
         if ((include_uncolored || point.has_color) && (!coverage || coverage->contains(canvas, point)))

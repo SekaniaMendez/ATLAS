@@ -53,6 +53,20 @@ medición de control. Un origen dibujado no equivale a un punto GNSS.
 En **Capas del mapa → Guía de referencias** puedes ocultar tarjeta y marcador.
 **Ejes de cada superficie** controla por separado los ejes de los planos visibles.
 
+## ATLAS Watch
+
+ATLAS Watch acompaña a ATLAS Viewer en el iPhone enlazado y requiere watchOS 10
+o posterior. Para probarlo desde Xcode, ejecuta `ATLASViewer` en el iPhone y
+`ATLASWatch` en su reloj. Conecta el visor a la Mac como en un recorrido habitual
+y abre ATLAS Watch. La pantalla muestra la instrucción de la Mac y, durante una
+toma, el progreso de estabilidad.
+
+Con la app del reloj activa, el patrón de éxito indica que la Mac acaba de guardar
+la referencia. El patrón de fallo indica que el seguimiento pasó de activo a
+perdido. Una reobservación o la reapertura de la app se muestran en silencio.
+Si el iPhone deja de estar al alcance, el reloj muestra el aviso de conexión.
+Las indicaciones caducan a los cuatro segundos de su última actualización.
+
 ## Estado y compatibilidad
 
 La guía usa `SensorStatus` subtipo 6, versión 1: prefijo de 128 bytes, un elemento,

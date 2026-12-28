@@ -13,7 +13,8 @@ import tempfile
 import uuid
 
 from capture_diagnostics import lidar_failure_line, read_slam_failure
-from session_manifest import save_configs, verify_slam_capture, write_manifest
+from laz_export import check_laz_dependencies
+from session_manifest import finalize_cloud, prepare_cloud_path, save_configs, write_manifest
 
 
 def announce(message):
@@ -102,6 +103,7 @@ def checked_paths(root):
 
 def run_session(root, keep_source=False, live_loop_closure=True):
     root = Path(root).resolve()
+    check_laz_dependencies()
     paths = checked_paths(root)
     output_root = root / "output"
     output_root.mkdir(exist_ok=True)
@@ -122,10 +124,12 @@ def run_session(root, keep_source=False, live_loop_closure=True):
               "capture_command": command, "source_ply": str(source),
               "raw_directory": str(session / "raw"), "raw_sources_preserved": True,
               "source_deleted": False, "probe_exit": None}
+    destination = prepare_cloud_path(session, status["session_id"])
     save_configs(session, livox=paths["config"])
     write_status(status_path, status)
     write_manifest(session, status)
     announce(f"\nSesión: {session}")
+    announce(f"Destino LAZ: {destination}")
     announce("Mantén el MID-360 quieto hasta ver state=tracking.")
     announce("Ctrl+C cierra la captura y guarda la sesión.")
     with InterruptRelay() as relay:
@@ -134,9 +138,10 @@ def run_session(root, keep_source=False, live_loop_closure=True):
             cause = relay.lidar_failure or read_slam_failure(metadata)
             if status["probe_exit"] or cause:
                 raise RuntimeError(cause or f"El proceso LiDAR terminó con código {status['probe_exit']}.")
-            verify_slam_capture(session)
             if not metadata.is_file():
                 raise RuntimeError("Falta el informe slam_session.txt.")
+            announce("Validando mediciones y comprimiendo la nube LAZ…")
+            status["laz_export"] = finalize_cloud(session, destination)
             status["source_bytes"] = source.stat().st_size
             status["state"] = "complete"
             status["finished_utc"] = datetime.now(timezone.utc).isoformat()

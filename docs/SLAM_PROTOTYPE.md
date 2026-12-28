@@ -52,7 +52,7 @@ La app actualizada muestra además superficies y ejes locales en vivo, calculado
 por un hilo separado aproximadamente cada segundo. Los controles **Puntos / Superficies / Ejes** seleccionan las capas de la vista en vivo.
 `./startAtlas.sh --check` comprueba la configuración de red antes de iniciar una sesión.
 
-Al pulsar **Ctrl+C**, ATLAS guarda el RAW LiDAR/IMU, la trayectoria, el PLY y el índice de la sesión en una carpeta nueva de `output/`. La malla final se genera en ATLAS-Reconstruction a partir de esa carpeta. Consulta el [formato de entrega](CAPTURE_SESSION.md).
+Al pulsar **Ctrl+C**, ATLAS publica la nube para Hephaestus en `~/Dev/PC_DATA/` y conserva el RAW LiDAR/IMU, la trayectoria, el PLY y el índice en una carpeta nueva de `output/`. Consulta el [formato de entrega](CAPTURE_SESSION.md).
 
 Con la red del sensor configurada y sin otro proceso usando sus puertos:
 

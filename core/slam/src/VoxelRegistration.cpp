@@ -44,7 +44,9 @@ struct Linearization {
 bool positive_finite(double value) { return std::isfinite(value) && value > 0.0; }
 
 bool valid_config(const VoxelRegistrationConfig& c) {
-  return c.max_iterations > 0 && c.max_iterations <= 100 &&
+  return (c.search_backend == RegistrationSearchBackend::VoxelHash ||
+          c.search_backend == RegistrationSearchBackend::IncrementalKdTree) &&
+      c.max_iterations > 0 && c.max_iterations <= 100 &&
       c.max_query_points >= c.minimum_correspondences && c.max_query_points <= 1000000 &&
       c.minimum_correspondences >= 6 &&
       c.minimum_plane_neighbors >= 3 && c.nearest_neighbors >= c.minimum_plane_neighbors &&
@@ -154,7 +156,10 @@ Linearization linearize(const std::vector<Eigen::Vector3d>& points,
     const auto key = map.voxel_key_for({world.x(), world.y(), world.z()});
     if (!key) continue;
     neighbors.clear();
-    for (const auto& cell : map.neighbors(*key, config.neighbor_radius_voxels)) {
+    const auto cells = config.search_backend == RegistrationSearchBackend::IncrementalKdTree
+        ? map.kd_neighbors(*key, config.neighbor_radius_voxels)
+        : map.neighbors(*key, config.neighbor_radius_voxels);
+    for (const auto& cell : cells) {
       std::optional<Neighbor> representative;
       for (const auto& sample : cell.voxel->samples) {
         const Eigen::Vector3d candidate(sample.x_m, sample.y_m, sample.z_m);
