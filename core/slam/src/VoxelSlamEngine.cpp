@@ -9,6 +9,7 @@
 #include "RegistrationChangeFilter.hpp"
 #include "CameraColorizer.hpp"
 #include "CameraPreview.hpp"
+#include "LivePhotoSectors.hpp"
 #include "SemanticGuide.hpp"
 #include "CameraPreviewArchive.hpp"
 #include "RecoveryMatcher.hpp"
@@ -164,6 +165,8 @@ class VoxelSlamEngine::Impl {
     validate(config_);
     if (config_.camera_preview.enabled && !config_.camera_preview.semantic_directory.empty())
       semantic_ = std::make_unique<SemanticGuide>(config_.camera_preview.semantic_directory);
+    if (config_.camera_preview.enabled && !config_.camera_preview.photo_sector_directory.empty())
+      photo_sectors_ = std::make_unique<LivePhotoSectors>(config_.camera_preview.photo_sector_directory);
     stats_.live_loop_enabled = config_.live_loop_closure_enabled && config_.structural_references_enabled;
     worker_ = std::thread([this] { run(); });
   }
@@ -220,6 +223,7 @@ class VoxelSlamEngine::Impl {
     wake_.notify_all();
     if (worker_.joinable()) worker_.join();
     if (semantic_) semantic_->finish();
+    if (photo_sectors_) photo_sectors_->finish();
     references_.finish();
     std::lock_guard lock(state_mutex_);
     if (references_.failed() && !stats_.fatal_error) fail(references_.fatal_reason());
@@ -1520,10 +1524,12 @@ class VoxelSlamEngine::Impl {
       const auto associate=[&](const PreviewScan& recent) {
         std::shared_ptr<const sensors::CameraRgbFrame> image;
         const auto colors = preview_colorizer_.project(recent.points, recent.end, recent.begin,
-                                                      semantic_ ? &image : nullptr);
+                                                      semantic_ || photo_sectors_ ? &image : nullptr);
         if (!preview_colorizer_.active()) return;
         if (semantic_ && recent.pose.segment_id == accepted.segment_id && recent.reliable && reliable)
-          semantic_->offer(recent.pose, std::move(image), recent.world, colors);
+          semantic_->offer(recent.pose, image, recent.world, colors);
+        if (photo_sectors_ && recent.pose.segment_id == accepted.segment_id && recent.reliable && reliable)
+          photo_sectors_->offer(recent.pose, std::move(image), recent.world, colors);
         for (auto color : colors) {
           if (color.point_index >= recent.world.size()) continue;
           association_points.push_back(recent.world[color.point_index]);
@@ -1638,6 +1644,7 @@ class VoxelSlamEngine::Impl {
   mutable CameraPreviewCache preview_colors_; // state_mutex_; presentation only
   std::unique_ptr<CameraRgbArchive> preview_archive_; // opt-in disk history, never a SLAM map
   std::unique_ptr<SemanticGuide> semantic_;
+  std::unique_ptr<LivePhotoSectors> photo_sectors_;
   struct PreviewScan {
     PoseEstimate pose;
     bool reliable;

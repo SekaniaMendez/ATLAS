@@ -19,6 +19,7 @@ struct CameraPreviewConfig {
   bool continuous_time_sync = false;
   std::filesystem::path rgb_archive_path;
   std::filesystem::path semantic_directory;
+  std::filesystem::path photo_sector_directory;
   size_t maximum_display_voxels = 2'000'000;
   int64_t phone_to_lidar_offset_ns = 0;
   uint64_t clock_uncertainty_ns = UINT64_MAX; // empirical estimate, not a bound
